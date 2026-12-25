@@ -34,6 +34,8 @@ import com.example.game.EntityKind
 import com.example.game.LaserImpactFx
 import com.example.game.ParticleKind
 import com.example.game.ThrownGrenade
+import com.example.game.ar.CameraOpticalSpecs
+import com.example.game.ar.CameraProjectionMath
 import com.example.game.ar.Vec3
 import com.example.game.radar.RadarMath
 import com.example.model.ThrowableType
@@ -51,30 +53,40 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Projects a 3D localPos (relative to ArenaOriginAnchor) onto the 2D yaw/pitch screen.
+ * Projects a 3D localPos (relative to ArenaOriginAnchor) onto the 2D screen using
+ * exact pinhole perspective matching the active camera's effective HFOV and VFOV.
  */
 private fun projectLocalPos(
     pos: Vec3,
     camYaw: Float,
     camPitch: Float,
-    fov: Float,
+    hFov: Float,
+    vFov: Float,
     w: Float,
     h: Float
 ): Triple<Float, Float, Float>? {
     val dist = pos.length().coerceAtLeast(0.25f)
     val yawDeg = Math.toDegrees(atan2(pos.x.toDouble(), -pos.z.toDouble())).toFloat()
     val pitchDeg = Math.toDegrees(asin((pos.y / dist).coerceIn(-1f, 1f).toDouble())).toFloat()
-    val (nx, ny) = BattleEngine.entityScreenOffset(yawDeg, pitchDeg, camYaw, camPitch, fov)
-    if (nx < -1.45f || nx > 1.45f || ny < -1.45f || ny > 1.45f) return null
-    val ex = (w / 2f) + nx * (w * 0.52f)
-    val ey = (h / 2f) + ny * (h * 0.44f)
+    val proj = CameraProjectionMath.projectToScreen(
+        entityYawDeg = yawDeg,
+        entityPitchDeg = pitchDeg,
+        camYawDeg = camYaw,
+        camPitchDeg = camPitch,
+        viewHFovDeg = hFov,
+        viewVFovDeg = vFov,
+        widthPx = w,
+        heightPx = h
+    ) ?: return null
+    if (proj.nx < -1.45f || proj.nx > 1.45f || proj.ny < -1.45f || proj.ny > 1.45f) return null
     val depthScale = (2.8f / dist).coerceIn(0.45f, 2.3f)
-    return Triple(ex, ey, depthScale)
+    return Triple(proj.screenX, proj.screenY, depthScale)
 }
 
 @Composable
 fun BattleWorldCanvas(
     state: BattleUiState,
+    opticalSpecs: CameraOpticalSpecs? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -94,7 +106,22 @@ fun BattleWorldCanvas(
         val h = size.height
         val cx = w / 2f
         val cy = h / 2f
-        val fov = if (state.isScoped) 36f else 66f
+        // Use hardware Camera2 effective HFOV/VFOV when available; otherwise compute
+        // aspect-ratio-correct pinhole FOV matching actual viewport dimensions.
+        val resolvedSpecs = if (opticalSpecs != null && opticalSpecs.isMeasuredFromHardware) {
+            opticalSpecs
+        } else {
+            val fallbackZoom = if (state.isScoped) CameraProjectionMath.DESIRED_SCOPE_ZOOM_MULTIPLIER else 1.0f
+            CameraProjectionMath.buildAspectFallbackSpecs(
+                viewWidthPx = w.roundToInt().coerceAtLeast(1),
+                viewHeightPx = h.roundToInt().coerceAtLeast(1),
+                baseHFovDeg = opticalSpecs?.effectiveViewHFovDeg ?: 66f,
+                zoomRatio = fallbackZoom,
+                scopeActive = state.isScoped
+            )
+        }
+        val hFov = resolvedSpecs.effectiveViewHFovDeg
+        val vFov = resolvedSpecs.effectiveViewVFovDeg
 
         // Strong tactical flashlight cone & center illumination behind targets
         val flashCone = (state.flashLightIntensity + state.flashbangLightIntensity * 0.9f).coerceIn(0f, 1.5f)
@@ -104,7 +131,7 @@ fun BattleWorldCanvas(
 
         // Dynamic explosion illumination tint on the arena
         if (state.explosionLightIntensity > 0.02f && state.explosionLightPos != null) {
-            val proj = projectLocalPos(state.explosionLightPos, state.yawDeg, state.pitchDeg, fov, w, h)
+            val proj = projectLocalPos(state.explosionLightPos, state.yawDeg, state.pitchDeg, hFov, vFov, w, h)
             val lCenter = if (proj != null) Offset(proj.first, proj.second) else Offset(cx, cy)
             drawCircle(
                 brush = Brush.radialGradient(
@@ -120,19 +147,24 @@ fun BattleWorldCanvas(
             )
         }
 
-        // Detailed combat entities projected from 360° yaw/pitch space
-        val scopeScale = if (state.isScoped) 1.35f else 1.0f
+        // Detailed combat entities projected via exact pinhole model matching CameraX zoomRatio
+        val scopeScale = resolvedSpecs.zoomRatio.coerceIn(0.8f, 3.0f)
         for (entity in state.entities) {
-            val (nx, ny) = BattleEngine.entityScreenOffset(
-                entity.yawDeg,
-                entity.pitchDeg,
-                state.yawDeg,
-                state.pitchDeg,
-                fov
-            )
+            val proj = CameraProjectionMath.projectToScreen(
+                entityYawDeg = entity.yawDeg,
+                entityPitchDeg = entity.pitchDeg,
+                camYawDeg = state.yawDeg,
+                camPitchDeg = state.pitchDeg,
+                viewHFovDeg = hFov,
+                viewVFovDeg = vFov,
+                widthPx = w,
+                heightPx = h
+            ) ?: continue
+            val nx = proj.nx
+            val ny = proj.ny
             if (nx < -1.35f || nx > 1.35f || ny < -1.35f || ny > 1.35f) continue
-            val ex = cx + nx * (w * 0.52f)
-            val ey = cy + ny * (h * 0.44f)
+            val ex = proj.screenX
+            val ey = proj.screenY
             val distScale = (2.8f / entity.distanceMeters.coerceAtLeast(1.4f)).coerceIn(0.75f, 1.35f)
             val scale = scopeScale * distScale
             val isLocked = entity.id == state.lockedEntityId
@@ -174,30 +206,30 @@ fun BattleWorldCanvas(
 
         // Falling & smoking destroyed wrecks
         for (d in state.dyingEntities) {
-            val p = projectLocalPos(d.localPos, state.yawDeg, state.pitchDeg, fov, w, h) ?: continue
+            val p = projectLocalPos(d.localPos, state.yawDeg, state.pitchDeg, hFov, vFov, w, h) ?: continue
             drawDyingEntity2D(p.first, p.second, p.third * 38.dp.toPx() * scopeScale, d)
         }
 
         // Real thrown spinning grenades + glowing parabolic trajectory trails
         for (g in state.thrownGrenades) {
-            drawThrownGrenade2D(g, state.yawDeg, state.pitchDeg, fov, w, h, scopeScale)
+            drawThrownGrenade2D(g, state.yawDeg, state.pitchDeg, hFov, vFov, w, h, scopeScale)
         }
 
         // Multi-layered explosions (fireball, shockwave ring, smoke puffs, radial sparks)
         for (exp in state.explosions) {
-            val p = projectLocalPos(exp.localPos, state.yawDeg, state.pitchDeg, fov, w, h) ?: continue
+            val p = projectLocalPos(exp.localPos, state.yawDeg, state.pitchDeg, hFov, vFov, w, h) ?: continue
             drawExplosion2D(p.first, p.second, p.third * scopeScale, exp)
         }
 
         // Crisp laser impact bursts
         for (imp in state.laserImpacts) {
-            val p = projectLocalPos(imp.localPos, state.yawDeg, state.pitchDeg, fov, w, h) ?: continue
+            val p = projectLocalPos(imp.localPos, state.yawDeg, state.pitchDeg, hFov, vFov, w, h) ?: continue
             drawLaserImpact2D(p.first, p.second, p.third * scopeScale, imp)
         }
 
         // Limited-TTL sparks, smoke puffs, debris shards, shield ripples & headshot stars
         if (state.particles.isNotEmpty()) {
-            drawParticles2D(state.particles, state.yawDeg, state.pitchDeg, fov, w, h, scopeScale, state.lowEffectsMode)
+            drawParticles2D(state.particles, state.yawDeg, state.pitchDeg, hFov, vFov, w, h, scopeScale, state.lowEffectsMode)
         }
 
         // Layered glowing laser beam tracer
@@ -756,7 +788,8 @@ private fun DrawScope.drawThrownGrenade2D(
     g: ThrownGrenade,
     camYaw: Float,
     camPitch: Float,
-    fov: Float,
+    hFov: Float,
+    vFov: Float,
     w: Float,
     h: Float,
     scopeScale: Float
@@ -767,7 +800,7 @@ private fun DrawScope.drawThrownGrenade2D(
         ThrowableType.EMP -> NeonCyan
     }
     // Glowing parabolic trail
-    val pts = g.trail.mapNotNull { projectLocalPos(it, camYaw, camPitch, fov, w, h) }
+    val pts = g.trail.mapNotNull { projectLocalPos(it, camYaw, camPitch, hFov, vFov, w, h) }
     for (i in 0 until pts.size - 1) {
         val alpha = ((i + 1).toFloat() / pts.size) * 0.72f
         drawLine(
@@ -779,7 +812,7 @@ private fun DrawScope.drawThrownGrenade2D(
         )
     }
 
-    val cur = projectLocalPos(g.localPos, camYaw, camPitch, fov, w, h) ?: return
+    val cur = projectLocalPos(g.localPos, camYaw, camPitch, hFov, vFov, w, h) ?: return
     val r = (14.dp.toPx() * cur.third * scopeScale).coerceIn(8f, 36f)
     val bodyColor = when (g.type) {
         ThrowableType.FRAG -> Color(0xFF3E4E3C)
@@ -886,7 +919,8 @@ private fun DrawScope.drawParticles2D(
     particles: List<BattleParticle>,
     camYaw: Float,
     camPitch: Float,
-    fov: Float,
+    hFov: Float,
+    vFov: Float,
     w: Float,
     h: Float,
     scopeScale: Float,
@@ -894,7 +928,7 @@ private fun DrawScope.drawParticles2D(
 ) {
     val cap = if (lowEffects) 14 else 40
     for (pt in particles.takeLast(cap)) {
-        val p = projectLocalPos(pt.localPos, camYaw, camPitch, fov, w, h) ?: continue
+        val p = projectLocalPos(pt.localPos, camYaw, camPitch, hFov, vFov, w, h) ?: continue
         val inv = (1f - pt.progress).coerceIn(0f, 1f)
         val r = (pt.sizeMeters * 135f * p.third * scopeScale).coerceIn(2.5f, 44f)
         when (pt.kind) {

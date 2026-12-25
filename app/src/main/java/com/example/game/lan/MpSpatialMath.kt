@@ -1,5 +1,6 @@
 package com.example.game.lan
 
+import com.example.game.ar.CameraProjectionMath
 import com.example.game.ar.Vec3
 import kotlin.math.PI
 import kotlin.math.abs
@@ -156,22 +157,40 @@ object MpSpatialMath {
         val dy = normalizeAngle(targetYaw - viewerYawDeg)
         val dp = targetPitch - viewerPitchDeg
 
-        val inFov = abs(dy) <= halfFovXDeg && abs(dp) <= halfFovYDeg
+        // Exact 3D right-handed pinhole camera projection matching Single-Player and
+        // PreviewView.ScaleType.FILL_CENTER (eliminates linear dy/halfFov*0.45 sliding drift
+        // and pitch-yaw cross-coupling when aiming with the camera).
+        val pinhole = CameraProjectionMath.projectToScreen(
+            entityYawDeg = targetYaw,
+            entityPitchDeg = targetPitch,
+            camYawDeg = viewerYawDeg,
+            camPitchDeg = viewerPitchDeg,
+            viewHFovDeg = halfFovXDeg * 2f,
+            viewVFovDeg = halfFovYDeg * 2f,
+            widthPx = widthPx,
+            heightPx = heightPx
+        )
+        if (pinhole == null) {
+            return ProjectedTarget(
+                screenX = -10000f,
+                screenY = -10000f,
+                distanceMeters = rawDist,
+                targetYawDeg = targetYaw,
+                targetPitchDeg = targetPitch,
+                deltaYawDeg = dy,
+                deltaPitchDeg = dp,
+                inFov = false,
+                inRenderMargin = false,
+                isDegenerate = false
+            )
+        }
+
+        val inFov = abs(pinhole.nx) <= 1.001f && abs(pinhole.ny) <= 1.001f
         val inRenderMargin = abs(dy) <= (halfFovXDeg + marginDeg) && abs(dp) <= (halfFovYDeg + marginDeg)
-        // Pinhole projection with one focal length for both axes, matching the camera preview.
-        val yawRad = Math.toRadians(dy.toDouble())
-        val camPitchRad = Math.toRadians(viewerPitchDeg.toDouble())
-        val right = horizDist * kotlin.math.sin(yawRad)
-        val ahead = horizDist * kotlin.math.cos(yawRad)
-        val depth = ahead * kotlin.math.cos(camPitchRad) + rel.y * kotlin.math.sin(camPitchRad)
-        val up = rel.y * kotlin.math.cos(camPitchRad) - ahead * kotlin.math.sin(camPitchRad)
-        val focalPx = widthPx * 0.5 / kotlin.math.tan(Math.toRadians(halfFovXDeg.toDouble()))
-        val sx = if (depth > 0.05) (widthPx * 0.5 + focalPx * right / depth).toFloat() else -10000f
-        val sy = if (depth > 0.05) (heightPx * 0.5 - focalPx * up / depth).toFloat() else -10000f
 
         return ProjectedTarget(
-            screenX = sx,
-            screenY = sy,
+            screenX = pinhole.screenX,
+            screenY = pinhole.screenY,
             distanceMeters = rawDist,
             targetYawDeg = targetYaw,
             targetPitchDeg = targetPitch,

@@ -1449,7 +1449,9 @@ class LanHostServer(
         val maxAttempts = 6
         val deque = joinAttemptsByIp.computeIfAbsent(ip) { ArrayDeque() }
         synchronized(deque) {
-            while (deque.isNotEmpty() && now - deque.peekFirst()!! > windowMs) {
+            while (deque.isNotEmpty()) {
+                val first = deque.peekFirst() ?: break
+                if (now - first <= windowMs) break
                 deque.removeFirst()
             }
             if (deque.size >= maxAttempts) return false

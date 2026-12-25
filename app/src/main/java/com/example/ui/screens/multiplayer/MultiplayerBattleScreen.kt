@@ -1,5 +1,6 @@
 package com.example.ui.screens.multiplayer
 
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
@@ -7,10 +8,15 @@ import android.util.Log
 import android.view.Display
 import android.view.Surface
 import android.view.ViewGroup
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.ZoomState
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
@@ -29,7 +35,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -56,6 +61,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,14 +80,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -90,6 +98,8 @@ import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.game.EntityKind
+import com.example.game.ar.CameraOpticalSpecs
+import com.example.game.ar.CameraProjectionMath
 import com.example.game.ar.Vec3
 import com.example.game.lan.LanEnemySnapshot
 import com.example.game.lan.LanMatchMode
@@ -102,6 +112,7 @@ import com.example.game.lan.MpSpatialMath
 import com.example.game.lan.RemotePoseSmoother
 import com.example.game.radar.RadarDebugReport
 import com.example.game.radar.RadarMath
+import com.example.game.radar.StabilityDebugTracker
 import com.example.model.WeaponComputedStats
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -110,6 +121,7 @@ import com.example.ui.components.GlassCard
 import com.example.ui.components.NeonGradientButton
 import com.example.ui.components.RadarCanvasView
 import com.example.ui.components.RadarDebugPanel
+import com.example.ui.components.StabilityDebugPanel
 import com.example.ui.theme.CyberGlassStrong
 import com.example.ui.theme.CyberVoid
 import com.example.ui.theme.ElectricBlue
@@ -144,7 +156,7 @@ fun MultiplayerBattleScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val density = LocalDensity.current
+    val parentLayoutDirection = LocalLayoutDirection.current
 
     // Keep sensor orientation strictly separate from touch-drag offset so they never fight each other.
     var sensorYawDeg by remember { mutableFloatStateOf(0f) }
@@ -155,10 +167,29 @@ fun MultiplayerBattleScreen(
     var manualVirtualArena by remember { mutableStateOf(false) }
     var showCalibrationDialog by remember { mutableStateOf(false) }
     var showDebugOverlay by remember { mutableStateOf(false) }
+    val mpStabilityTracker = remember { StabilityDebugTracker() }
     var cameraDiag by remember { mutableStateOf(MpCameraDiagnostics()) }
+    var cameraOpticalSpecs by remember { mutableStateOf<CameraOpticalSpecs?>(null) }
+    var viewportSizePx by remember { mutableStateOf(1920 to 1080) }
     var nowClockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     val showLiveCamera = hasCameraPermission && !manualVirtualArena
+    val activeOpticalSpecs = remember(showLiveCamera, cameraOpticalSpecs, viewportSizePx) {
+        val specs = cameraOpticalSpecs
+        if (showLiveCamera && specs != null) {
+            specs
+        } else {
+            CameraProjectionMath.buildAspectFallbackSpecs(viewportSizePx.first, viewportSizePx.second)
+        }
+    }
+    val activeHalfFovX = activeOpticalSpecs.effectiveViewHFovDeg * 0.5f
+    val activeHalfFovY = activeOpticalSpecs.effectiveViewVFovDeg * 0.5f
+
+    LaunchedEffect(showLiveCamera) {
+        if (!showLiveCamera) {
+            cameraOpticalSpecs = null
+        }
+    }
 
     val battle = uiState.battle
     val localId = uiState.localPlayerId
@@ -172,15 +203,7 @@ fun MultiplayerBattleScreen(
 
     val aimYawDeg = MpSpatialMath.normalizeAngle(sensorYawDeg + dragYawOffset)
     val aimPitchDeg = (sensorPitchDeg + dragPitchOffset).coerceIn(-65f, 65f)
-    // PvP spawns sit around the room centre, so "straight ahead" at calibration must point
-    // at the centre for each player; otherwise a face-to-face opponent appears behind one of them.
-    val homeYawDeg = me?.pos
-        ?.takeIf { battle?.matchMode == LanMatchMode.PVP && (it.x != 0f || it.z != 0f) }
-        ?.let { Math.toDegrees(kotlin.math.atan2(-it.x.toDouble(), it.z.toDouble())).toFloat() }
-        ?: 0f
-    val roomAimYawDeg = MpSpatialMath.normalizeAngle(aimYawDeg + homeYawDeg)
-    val sharedAimYawDeg = MpSpatialMath.normalizeAngle(roomAimYawDeg - uiState.calibration.yawOffsetDeg)
-    val cameraHalfFovX = remember(context) { backCameraHalfFovX(context) }
+    val sharedAimYawDeg = MpSpatialMath.normalizeAngle(aimYawDeg - uiState.calibration.yawOffsetDeg)
 
     // Smooth remote player positions so transient packet loss never causes flicker/disappearance.
     val smoothedRemotePlayers = remember(battle?.players, battle?.seq, localId, nowClockMs) {
@@ -229,7 +252,7 @@ fun MultiplayerBattleScreen(
 
     // Always capture fresh values inside the streaming loop via rememberUpdatedState.
     val currentRawPos by rememberUpdatedState(rawLocalPos)
-    val currentAimYaw by rememberUpdatedState(roomAimYawDeg)
+    val currentAimYaw by rememberUpdatedState(aimYawDeg)
     val currentAimPitch by rememberUpdatedState(aimPitchDeg)
     val currentOnPoseUpdate by rememberUpdatedState(onPoseUpdate)
     val isMatchFinished = battle?.isFinished == true
@@ -250,7 +273,15 @@ fun MultiplayerBattleScreen(
     }
 
     // Compute debug text for primary opponent purely in composition without conditional effects.
-    val debugOpponentText = remember(smoothedRemotePlayers, sharedLocalPos, sharedAimYawDeg, aimPitchDeg) {
+    val debugOpponentText = remember(
+        smoothedRemotePlayers,
+        sharedLocalPos,
+        sharedAimYawDeg,
+        aimPitchDeg,
+        viewportSizePx,
+        activeHalfFovX,
+        activeHalfFovY
+    ) {
         val first = smoothedRemotePlayers.firstOrNull()
         if (first == null) {
             "ندارد"
@@ -260,10 +291,10 @@ fun MultiplayerBattleScreen(
                 viewerSharedPos = sharedLocalPos,
                 viewerYawDeg = sharedAimYawDeg,
                 viewerPitchDeg = aimPitchDeg,
-                widthPx = 1920f,
-                heightPx = 1080f,
-                halfFovXDeg = 36f,
-                halfFovYDeg = 26f,
+                widthPx = viewportSizePx.first.toFloat(),
+                heightPx = viewportSizePx.second.toFloat(),
+                halfFovXDeg = activeHalfFovX,
+                halfFovYDeg = activeHalfFovY,
                 marginDeg = 14f
             )
             val fovTag = when {
@@ -293,7 +324,7 @@ fun MultiplayerBattleScreen(
                 detectDragGestures { change, drag ->
                     change.consume()
                     dragYawOffset = MpSpatialMath.normalizeAngle(dragYawOffset - drag.x * 0.16f)
-                    dragPitchOffset = (dragPitchOffset + drag.y * 0.14f).coerceIn(-60f, 60f)
+                    dragPitchOffset = (dragPitchOffset - drag.y * 0.14f).coerceIn(-60f, 60f)
                 }
             }
     ) {
@@ -301,7 +332,8 @@ fun MultiplayerBattleScreen(
         if (showLiveCamera) {
             MpCameraPreview(
                 modifier = Modifier.fillMaxSize(),
-                onDiagnostics = { diag -> cameraDiag = diag }
+                onDiagnostics = { diag -> cameraDiag = diag },
+                onOpticalSpecsChanged = { specs -> cameraOpticalSpecs = specs }
             )
             if (cameraDiag.errorMessage != null || cameraDiag.isFrozen) {
                 Box(
@@ -369,83 +401,101 @@ fun MultiplayerBattleScreen(
         }
 
         // 2) World-projected Co-op Enemies & Remote Players (shared coordinates)
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val wPx = constraints.maxWidth.toFloat()
-            val hPx = constraints.maxHeight.toFloat()
-            val halfFovX = cameraHalfFovX
-            val halfFovY = Math.toDegrees(
-                kotlin.math.atan(kotlin.math.tan(Math.toRadians(halfFovX.toDouble())) * hPx / wPx)
-            ).toFloat()
+        // Force absolute LTR coordinates here so RTL app direction never mirrors horizontal projection.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { sz ->
+                        if (sz.width > 0 && sz.height > 0) {
+                            viewportSizePx = sz.width to sz.height
+                        }
+                    },
+                contentAlignment = Alignment.TopStart
+            ) {
+                val wPx = constraints.maxWidth.toFloat()
+                val hPx = constraints.maxHeight.toFloat()
+                val halfFovX = activeHalfFovX
+                val halfFovY = activeHalfFovY
 
-            // Co-op enemies
-            battle?.enemies?.forEach { enemy ->
-                val proj = MpSpatialMath.projectToScreen(
-                    targetSharedPos = enemy.pos,
-                    viewerSharedPos = sharedLocalPos,
-                    viewerYawDeg = sharedAimYawDeg,
-                    viewerPitchDeg = aimPitchDeg,
-                    widthPx = wPx,
-                    heightPx = hPx,
-                    halfFovXDeg = halfFovX,
-                    halfFovYDeg = halfFovY,
-                    marginDeg = 12f
-                )
-                if (!proj.isDegenerate && proj.inRenderMargin) {
-                    val dist = proj.distanceMeters.coerceAtLeast(0.8f)
-                    val sizeDp = when (enemy.kind) {
-                        EntityKind.BOSS_OVERLORD -> (155f / (dist * 0.32f)).coerceIn(96f, 175f)
-                        EntityKind.HEAVY_DRONE -> (105f / (dist * 0.35f)).coerceIn(66f, 120f)
-                        else -> (82f / (dist * 0.35f)).coerceIn(50f, 95f)
+                // Co-op enemies
+                battle?.enemies?.forEach { enemy ->
+                    val proj = MpSpatialMath.projectToScreen(
+                        targetSharedPos = enemy.pos,
+                        viewerSharedPos = sharedLocalPos,
+                        viewerYawDeg = sharedAimYawDeg,
+                        viewerPitchDeg = aimPitchDeg,
+                        widthPx = wPx,
+                        heightPx = hPx,
+                        halfFovXDeg = halfFovX,
+                        halfFovYDeg = halfFovY,
+                        marginDeg = 12f
+                    )
+                    if (!proj.isDegenerate && proj.inRenderMargin) {
+                        val dist = proj.distanceMeters.coerceAtLeast(0.8f)
+                        val sizeDp = when (enemy.kind) {
+                            EntityKind.BOSS_OVERLORD -> (155f / (dist * 0.32f)).coerceIn(96f, 175f)
+                            EntityKind.HEAVY_DRONE -> (105f / (dist * 0.35f)).coerceIn(66f, 120f)
+                            else -> (82f / (dist * 0.35f)).coerceIn(50f, 95f)
+                        }
+                        CompositionLocalProvider(LocalLayoutDirection provides parentLayoutDirection) {
+                            MpEnemySprite(
+                                enemy = enemy,
+                                sizeDp = sizeDp.dp,
+                                modifier = Modifier.layout { measurable, constraints ->
+                                    val p = measurable.measure(constraints)
+                                    val bodyHalfPx = sizeDp.dp.toPx() * 0.5f
+                                    layout(0, 0) {
+                                        p.place(
+                                            x = (proj.screenX - p.width * 0.5f).roundToInt(),
+                                            y = (proj.screenY - p.height + bodyHalfPx).roundToInt()
+                                        )
+                                    }
+                                }
+                            )
+                        }
                     }
-                    val halfSizePx = with(density) { (sizeDp.dp.toPx() * 0.5f) }
-                    val hpBarOffsetPx = with(density) { 6.dp.toPx() }
-                    MpEnemySprite(
-                        enemy = enemy,
-                        sizeDp = sizeDp.dp,
-                        modifier = Modifier.offset {
-                            IntOffset(
-                                (proj.screenX - halfSizePx).roundToInt(),
-                                (proj.screenY - halfSizePx - hpBarOffsetPx).roundToInt()
-                            )
-                        }
-                    )
                 }
-            }
 
-            // Remote Players (smoothed + distance-scaled + stale indicator instead of instant flicker)
-            smoothedRemotePlayers.forEach { smoothed ->
-                val other = smoothed.player
-                val proj = MpSpatialMath.projectToScreen(
-                    targetSharedPos = smoothed.smoothedPos,
-                    viewerSharedPos = sharedLocalPos,
-                    viewerYawDeg = sharedAimYawDeg,
-                    viewerPitchDeg = aimPitchDeg,
-                    widthPx = wPx,
-                    heightPx = hPx,
-                    halfFovXDeg = halfFovX,
-                    halfFovYDeg = halfFovY,
-                    marginDeg = 14f
-                )
-                if (!proj.isDegenerate && proj.inRenderMargin) {
-                    val isRival = battle?.matchMode == LanMatchMode.PVP
-                    val spriteSizeDp = MpSpatialMath.playerSpriteSizeDp(proj.distanceMeters)
-                    val halfPlayerW = with(density) { (spriteSizeDp.dp.toPx() * 0.5f) }
-                    val halfPlayerH = with(density) { ((spriteSizeDp + 22f).dp.toPx() * 0.5f) }
-                    MpPlayerSprite(
-                        player = other,
-                        sizeDp = spriteSizeDp.dp,
-                        distanceMeters = proj.distanceMeters,
-                        showDistance = showDebugOverlay,
-                        isStale = smoothed.isStale,
-                        isRival = isRival,
-                        onRevive = if (!isRival && other.isDowned) { { onRevive(other.playerId) } } else null,
-                        modifier = Modifier.offset {
-                            IntOffset(
-                                (proj.screenX - halfPlayerW).roundToInt(),
-                                (proj.screenY - halfPlayerH).roundToInt()
+                // Remote Players (smoothed + distance-scaled + stale indicator instead of instant flicker)
+                smoothedRemotePlayers.forEach { smoothed ->
+                    val other = smoothed.player
+                    val proj = MpSpatialMath.projectToScreen(
+                        targetSharedPos = smoothed.smoothedPos,
+                        viewerSharedPos = sharedLocalPos,
+                        viewerYawDeg = sharedAimYawDeg,
+                        viewerPitchDeg = aimPitchDeg,
+                        widthPx = wPx,
+                        heightPx = hPx,
+                        halfFovXDeg = halfFovX,
+                        halfFovYDeg = halfFovY,
+                        marginDeg = 14f
+                    )
+                    if (!proj.isDegenerate && proj.inRenderMargin) {
+                        val isRival = battle?.matchMode == LanMatchMode.PVP
+                        val spriteSizeDp = MpSpatialMath.playerSpriteSizeDp(proj.distanceMeters)
+                        CompositionLocalProvider(LocalLayoutDirection provides parentLayoutDirection) {
+                            MpPlayerSprite(
+                                player = other,
+                                sizeDp = spriteSizeDp.dp,
+                                distanceMeters = proj.distanceMeters,
+                                showDistance = showDebugOverlay,
+                                isStale = smoothed.isStale,
+                                isRival = isRival,
+                                onRevive = if (!isRival && other.isDowned) { { onRevive(other.playerId) } } else null,
+                                modifier = Modifier.layout { measurable, constraints ->
+                                    val p = measurable.measure(constraints)
+                                    val bodyHalfPx = spriteSizeDp.dp.toPx() * 0.5f
+                                    layout(0, 0) {
+                                        p.place(
+                                            x = (proj.screenX - p.width * 0.5f).roundToInt(),
+                                            y = (proj.screenY - p.height + bodyHalfPx).roundToInt()
+                                        )
+                                    }
+                                }
                             )
                         }
-                    )
+                    }
                 }
             }
         }
@@ -521,6 +571,7 @@ fun MultiplayerBattleScreen(
                     ) {
                         MpMiniRadar(
                             report = radarReport,
+                            fovHalfAngleDeg = activeHalfFovX,
                             modifier = Modifier.size(76.dp)
                         )
                         IconButton(
@@ -631,9 +682,12 @@ fun MultiplayerBattleScreen(
                                 Text(
                                     text = String.format(
                                         Locale.US,
-                                        "CAM: live=%s perm=%s state=%s stream=%s fps=%.1f age=%s frozen=%s err=%s",
+                                        "CAM: live=%s perm=%s state=%s stream=%s fps=%.1f age=%s frozen=%s fov=%.1fx%.1f(%s) err=%s",
                                         showLiveCamera, hasCameraPermission, cameraDiag.cameraState,
                                         cameraDiag.streamState, cameraDiag.fps, camAge, cameraDiag.isFrozen,
+                                        activeOpticalSpecs.effectiveViewHFovDeg,
+                                        activeOpticalSpecs.effectiveViewVFovDeg,
+                                        if (activeOpticalSpecs.isMeasuredFromHardware) "HW" else "FB",
                                         cameraDiag.errorMessage ?: "none"
                                     ),
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
@@ -641,7 +695,49 @@ fun MultiplayerBattleScreen(
                                 )
                             }
                         }
+                        val trackedEnemy = battle?.enemies?.firstOrNull()
+                        val trackedPlayer = smoothedRemotePlayers.firstOrNull()
+                        val mpStability = remember(trackedEnemy, trackedPlayer, sharedLocalPos, sharedAimYawDeg, aimPitchDeg, battle?.seq) {
+                            when {
+                                trackedEnemy != null -> mpStabilityTracker.record(
+                                    trackedLabel = "MP_${trackedEnemy.kind.name}#${trackedEnemy.id}",
+                                    enemyWorldPos = trackedEnemy.pos,
+                                    enemyLocalPos = trackedEnemy.pos - sharedLocalPos,
+                                    cameraPos = sharedLocalPos,
+                                    anchorPos = Vec3.ZERO,
+                                    anchorTrackingState = "VIRTUAL_3DOF_NO_AR_ANCHOR",
+                                    yawDeg = sharedAimYawDeg,
+                                    pitchDeg = aimPitchDeg,
+                                    isNetworkEntity = true,
+                                    transformDiffMeters = 0f
+                                )
+                                trackedPlayer != null -> mpStabilityTracker.record(
+                                    trackedLabel = "MP_${trackedPlayer.player.playerId}",
+                                    enemyWorldPos = trackedPlayer.smoothedPos,
+                                    enemyLocalPos = trackedPlayer.player.pos,
+                                    cameraPos = sharedLocalPos,
+                                    anchorPos = Vec3.ZERO,
+                                    anchorTrackingState = "VIRTUAL_3DOF_NO_AR_ANCHOR",
+                                    yawDeg = sharedAimYawDeg,
+                                    pitchDeg = aimPitchDeg,
+                                    isNetworkEntity = true,
+                                    transformDiffMeters = trackedPlayer.smoothedPos.distanceTo(trackedPlayer.player.pos)
+                                )
+                                else -> mpStabilityTracker.record(
+                                    trackedLabel = "none",
+                                    enemyWorldPos = Vec3.ZERO,
+                                    enemyLocalPos = Vec3.ZERO,
+                                    cameraPos = sharedLocalPos,
+                                    anchorPos = Vec3.ZERO,
+                                    anchorTrackingState = "VIRTUAL_3DOF_NO_AR_ANCHOR",
+                                    yawDeg = sharedAimYawDeg,
+                                    pitchDeg = aimPitchDeg,
+                                    isNetworkEntity = false
+                                )
+                            }
+                        }
                         RadarDebugPanel(report = radarReport)
+                        StabilityDebugPanel(report = mpStability)
                     }
                 }
 
@@ -801,7 +897,7 @@ fun MultiplayerBattleScreen(
                                 )
                                 .border(2.5.dp, Color.White.copy(alpha = 0.7f), CircleShape)
                                 .clickable(enabled = me?.isDowned != true) {
-                                    val dir = Vec3.fromSpherical(roomAimYawDeg, aimPitchDeg, 1f).normalized()
+                                    val dir = Vec3.fromSpherical(aimYawDeg, aimPitchDeg, 1f).normalized()
                                     onFire(rawLocalPos, dir)
                                 }
                                 .testTag("mp_fire_btn"),
@@ -1020,23 +1116,85 @@ private fun MpPlayerSprite(
 @Composable
 private fun MpMiniRadar(
     report: RadarDebugReport,
+    fovHalfAngleDeg: Float = 36f,
     modifier: Modifier = Modifier
 ) {
     RadarCanvasView(
         report = report,
         modifier = modifier,
-        fovHalfAngleDeg = 36f
+        fovHalfAngleDeg = fovHalfAngleDeg
     )
+}
+
+@OptIn(ExperimentalCamera2Interop::class)
+private fun readMpCameraOpticalSpecs(
+    camera: Camera,
+    preview: Preview,
+    viewWidthPx: Int,
+    viewHeightPx: Int
+): CameraOpticalSpecs {
+    val zoomState = camera.cameraInfo.zoomState.value
+    val curZoom = zoomState?.zoomRatio ?: 1.0f
+    val minZoom = zoomState?.minZoomRatio ?: 1.0f
+    val maxZoom = zoomState?.maxZoomRatio ?: 1.0f
+    val resInfo = preview.resolutionInfo?.resolution
+    val prevW = resInfo?.width ?: 0
+    val prevH = resInfo?.height ?: 0
+    return try {
+        val c2Info = Camera2CameraInfo.from(camera.cameraInfo)
+        val sensorSize = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+        val focals = c2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+        val sensorOri = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        val focalMm = focals?.firstOrNull() ?: 0f
+        if (sensorSize != null && focalMm > 0f) {
+            CameraProjectionMath.computeCameraOpticalSpecs(
+                cameraId = c2Info.cameraId,
+                sensorWidthMm = sensorSize.width,
+                sensorHeightMm = sensorSize.height,
+                focalLengthMm = focalMm,
+                sensorOrientationDeg = sensorOri,
+                previewWidthPx = prevW,
+                previewHeightPx = prevH,
+                viewWidthPx = viewWidthPx,
+                viewHeightPx = viewHeightPx,
+                zoomRatio = curZoom,
+                minZoomRatio = minZoom,
+                maxZoomRatio = maxZoom,
+                scopeActive = false
+            )
+        } else {
+            CameraProjectionMath.buildAspectFallbackSpecs(
+                viewWidthPx = viewWidthPx,
+                viewHeightPx = viewHeightPx,
+                zoomRatio = curZoom,
+                scopeActive = false,
+                sourceLabel = "FALLBACK_MISSING_SENSOR_CHARACTERISTICS"
+            )
+        }
+    } catch (_: Exception) {
+        CameraProjectionMath.buildAspectFallbackSpecs(
+            viewWidthPx = viewWidthPx,
+            viewHeightPx = viewHeightPx,
+            zoomRatio = curZoom,
+            scopeActive = false,
+            sourceLabel = "FALLBACK_CAMERA2_INTEROP_ERROR"
+        )
+    }
 }
 
 @Composable
 private fun MpCameraPreview(
     modifier: Modifier = Modifier,
-    onDiagnostics: (MpCameraDiagnostics) -> Unit = {}
+    onDiagnostics: (MpCameraDiagnostics) -> Unit = {},
+    onOpticalSpecsChanged: (CameraOpticalSpecs) -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnDiagnostics by rememberUpdatedState(onDiagnostics)
+    val latestSpecsCallback by rememberUpdatedState(onOpticalSpecsChanged)
+    var boundCamera by remember { mutableStateOf<Camera?>(null) }
+    var boundPreview by remember { mutableStateOf<Preview?>(null) }
+    var viewSizePx by remember { mutableStateOf(1920 to 1080) }
     val previewView = remember(context) {
         PreviewView(context).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -1044,6 +1202,37 @@ private fun MpCameraPreview(
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
             scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+    }
+
+    LaunchedEffect(boundCamera, boundPreview, viewSizePx) {
+        val cam = boundCamera ?: return@LaunchedEffect
+        val prev = boundPreview ?: return@LaunchedEffect
+        latestSpecsCallback(readMpCameraOpticalSpecs(cam, prev, viewSizePx.first, viewSizePx.second))
+    }
+
+    DisposableEffect(boundCamera, boundPreview, lifecycleOwner, viewSizePx, previewView) {
+        val cam = boundCamera
+        val prev = boundPreview
+        val zoomObserver = Observer<ZoomState> {
+            if (cam != null && prev != null) {
+                val vw = previewView.width.takeIf { it > 0 } ?: viewSizePx.first
+                val vh = previewView.height.takeIf { it > 0 } ?: viewSizePx.second
+                latestSpecsCallback(readMpCameraOpticalSpecs(cam, prev, vw, vh))
+            }
+        }
+        val specsStreamObserver = Observer<PreviewView.StreamState> { state ->
+            if (state == PreviewView.StreamState.STREAMING && cam != null && prev != null) {
+                val vw = previewView.width.takeIf { it > 0 } ?: viewSizePx.first
+                val vh = previewView.height.takeIf { it > 0 } ?: viewSizePx.second
+                latestSpecsCallback(readMpCameraOpticalSpecs(cam, prev, vw, vh))
+            }
+        }
+        cam?.cameraInfo?.zoomState?.observe(lifecycleOwner, zoomObserver)
+        previewView.previewStreamState.observe(lifecycleOwner, specsStreamObserver)
+        onDispose {
+            cam?.cameraInfo?.zoomState?.removeObserver(zoomObserver)
+            previewView.previewStreamState.removeObserver(specsStreamObserver)
         }
     }
 
@@ -1174,6 +1363,16 @@ private fun MpCameraPreview(
                         preview,
                         analysis
                     )
+                    boundCamera = camera
+                    boundPreview = preview
+                    latestSpecsCallback(
+                        readMpCameraOpticalSpecs(
+                            camera = camera,
+                            preview = preview,
+                            viewWidthPx = previewView.width.takeIf { it > 0 } ?: viewSizePx.first,
+                            viewHeightPx = previewView.height.takeIf { it > 0 } ?: viewSizePx.second
+                        )
+                    )
                     boundCameraStateLiveData = camera.cameraInfo.cameraState
                     camera.cameraInfo.cameraState.observe(lifecycleOwner, cameraStateObserver)
                     latestCameraState = "BOUND"
@@ -1195,6 +1394,8 @@ private fun MpCameraPreview(
 
         onDispose {
             disposed = true
+            boundCamera = null
+            boundPreview = null
             mainHandler.removeCallbacks(diagTicker)
             previewView.previewStreamState.removeObserver(streamObserver)
             boundCameraStateLiveData?.removeObserver(cameraStateObserver)
@@ -1205,23 +1406,11 @@ private fun MpCameraPreview(
     }
 
     AndroidView(
-        modifier = modifier,
+        modifier = modifier.onSizeChanged { sz ->
+            if (sz.width > 0 && sz.height > 0) {
+                viewSizePx = sz.width to sz.height
+            }
+        },
         factory = { previewView }
     )
-}
-
-/** Half of the back camera's horizontal field of view, so sprites stay pinned to the preview. */
-private fun backCameraHalfFovX(context: android.content.Context): Float = try {
-    val manager = context.getSystemService(android.hardware.camera2.CameraManager::class.java)
-    val info = manager.cameraIdList
-        .map { manager.getCameraCharacteristics(it) }
-        .first {
-            it.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING) ==
-                android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK
-        }
-    val width = info.get(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)!!.width
-    val focal = info.get(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)!![0]
-    Math.toDegrees(kotlin.math.atan(width / (2.0 * focal))).toFloat().coerceIn(25f, 45f)
-} catch (_: Exception) {
-    33f
 }

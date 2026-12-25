@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -234,8 +235,8 @@ fun SupplyDropsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -243,11 +244,11 @@ fun SupplyDropsScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.CardGiftcard, null, tint = NeonCyan, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.CardGiftcard, null, tint = NeonCyan, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "صندوق تجهیزات و نارنجک‌ها",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -261,28 +262,146 @@ fun SupplyDropsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(
+                    // Start column: Supply drop card filling height with zero scroll
+                    GlassCard(
+                        borderColor = NeonCyan.copy(alpha = 0.7f),
+                        cornerRadius = 16.dp,
                         modifier = Modifier
-                            .weight(1.05f)
-                            .verticalScroll(rememberScrollState())
+                            .weight(1.04f)
+                            .fillMaxHeight()
                     ) {
-                        crateShowcaseCard(true)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .scale(crateScale)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(1.dp, ElectricBlue.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.img_supply_drop),
+                                    contentDescription = "صندوق تجهیزات سایبرپانک",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color.Transparent, CyberVoid.copy(alpha = 0.75f))
+                                            )
+                                        )
+                                )
+                                Text(
+                                    text = "بازشده: ${playerState.supplyDropsOpened.fa()} صندوق",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = NeonCyan,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                CyberStatBar(
+                                    label = "قطعات اسلحه‌خانه",
+                                    valueText = "${unlockedCount.fa()}/${totalParts.fa()}",
+                                    progress = unlockedCount.toFloat() / totalParts.coerceAtLeast(1),
+                                    color = NeonCyan,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                CyberStatBar(
+                                    label = "نشان‌های بازیکن",
+                                    valueText = "${unlockedBadges.fa()}/${totalBadges.fa()}",
+                                    progress = unlockedBadges.toFloat() / totalBadges.coerceAtLeast(1),
+                                    color = NeonAmber,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            NeonGradientButton(
+                                text = "باز کردن صندوق (${dropCost.fa()} سکه)",
+                                icon = Icons.Default.MonetizationOn,
+                                colors = listOf(NeonCyan, ElectricBlue),
+                                onClick = onOpenSupplyDrop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("open_supply_drop_button")
+                            )
+                        }
                     }
+
+                    // End column: All 3 throwables distributed evenly with zero scroll
                     Column(
                         modifier = Modifier
-                            .weight(0.95f)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .weight(0.96f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = "تجهیزات پرتابی فعال در نبرد",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = TextPrimary
-                        )
                         ThrowableType.entries.forEach { item ->
-                            throwableCard(item)
+                            val icon = when (item) {
+                                ThrowableType.FRAG -> Icons.Default.LocalFireDepartment
+                                ThrowableType.FLASH -> Icons.Default.FlashOn
+                                ThrowableType.EMP -> Icons.Default.Bolt
+                            }
+                            GlassCard(
+                                borderColor = item.accentColor.copy(alpha = 0.55f),
+                                cornerRadius = 14.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(item.accentColor.copy(alpha = 0.18f))
+                                            .border(1.dp, item.accentColor, RoundedCornerShape(10.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(icon, contentDescription = item.titleFa, tint = item.accentColor, modifier = Modifier.size(20.dp))
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = item.titleFa,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = item.descFa,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "${item.cooldownSec.fa()} ث",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = item.accentColor
+                                    )
+                                }
+                            }
                         }
                     }
                 }

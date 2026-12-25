@@ -1,11 +1,5 @@
 package com.example.ui.screens
 
-import com.example.BuildConfig
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
 import android.Manifest
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
@@ -17,6 +11,11 @@ import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.hardware.camera2.CameraCharacteristics
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -45,6 +44,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -93,9 +93,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -114,9 +114,12 @@ import com.example.game.SensorTracker
 import com.example.game.SoundAndHaptics
 import com.example.game.ar.ArAvailabilityHelper
 import com.example.game.ar.BattleRenderMode
+import com.example.game.ar.CameraOpticalSpecs
+import com.example.game.ar.CameraProjectionMath
 import com.example.game.ar.SpatialTrackingStatus
 import com.example.game.ar.Vec3
 import com.example.game.radar.RadarMath
+import com.example.game.radar.StabilityDebugTracker
 import com.example.model.GameMode
 import com.example.model.RedlineApps
 import com.example.model.ThrowableType
@@ -125,6 +128,7 @@ import com.example.ui.components.GlassCard
 import com.example.ui.components.NeonGradientButton
 import com.example.ui.components.RadarDebugPanel
 import com.example.ui.components.RedlineCompactPromoCard
+import com.example.ui.components.StabilityDebugPanel
 import com.example.ui.theme.CyberGlassStrong
 import com.example.ui.theme.CyberVoid
 import com.example.ui.theme.ElectricBlue
@@ -164,6 +168,8 @@ fun BattleScreen(
     var arTrackingStatus by remember { mutableStateOf(SpatialTrackingStatus()) }
     val arController = remember { ArCoreController() }
     var showRadarDebug by remember { mutableStateOf(false) }
+    val stabilityTracker = remember { StabilityDebugTracker() }
+    var cameraOpticalSpecs by remember { mutableStateOf<CameraOpticalSpecs?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -336,8 +342,11 @@ fun BattleScreen(
 
             BattleRenderMode.CAMERAX_3DOF -> {
                 CameraLivePreview(
+                    isScoped = uiState.isScoped,
+                    onOpticalSpecsChanged = { specs -> cameraOpticalSpecs = specs },
                     onCameraError = {
                         cameraFailed = true
+                        cameraOpticalSpecs = null
                         activeRenderMode = BattleRenderMode.VIRTUAL_ARENA
                     },
                     modifier = Modifier.fillMaxSize()
@@ -347,7 +356,11 @@ fun BattleScreen(
                         .fillMaxSize()
                         .background(Color(0x20081B33))
                 )
-                BattleWorldCanvas(state = uiState, modifier = Modifier.fillMaxSize())
+                BattleWorldCanvas(
+                    state = uiState,
+                    opticalSpecs = cameraOpticalSpecs,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
 
             BattleRenderMode.VIRTUAL_ARENA -> {
@@ -357,7 +370,11 @@ fun BattleScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-                BattleWorldCanvas(state = uiState, modifier = Modifier.fillMaxSize())
+                BattleWorldCanvas(
+                    state = uiState,
+                    opticalSpecs = null,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
 
@@ -414,24 +431,21 @@ fun BattleScreen(
 
                     // Recenter, Radar Debug & Pause controls
                     Row {
-                        if (BuildConfig.DEBUG) {
-                            IconButton(
-                                onClick = { showRadarDebug = !showRadarDebug },
-                                modifier = Modifier.testTag("radar_debug_toggle_button")
-                            ) {
-                                Icon(
-                                    Icons.Default.BugReport,
-                                    "دیباگ رادار",
-                                    tint = if (showRadarDebug) NeonAmber else TextSecondary
-                                )
-                            }
+                        IconButton(
+                            onClick = { showRadarDebug = !showRadarDebug },
+                            modifier = Modifier.testTag("radar_debug_toggle_button")
+                        ) {
+                            Icon(
+                                Icons.Default.BugReport,
+                                "دیباگ رادار",
+                                tint = if (showRadarDebug) NeonAmber else TextSecondary
+                            )
                         }
                         IconButton(
                             onClick = {
                                 if (effectiveRenderMode == BattleRenderMode.ARCORE_3D) {
                                     arController.requestResetAnchors?.invoke()
                                 } else {
-                                    battleEngine.resetTouchAim()
                                     sensorTracker.recenter()
                                 }
                             },
@@ -458,7 +472,56 @@ fun BattleScreen(
                             maxRangeMeters = RadarMath.DEFAULT_SINGLEPLAYER_RANGE_METERS
                         )
                     }
-                    RadarDebugPanel(report = radarReport)
+                    val tracked = uiState.entities.firstOrNull { it.id == uiState.lockedEntityId }
+                        ?: uiState.entities.firstOrNull()
+                    val anchorPos = if (effectiveRenderMode == BattleRenderMode.ARCORE_3D) {
+                        arController.arenaOriginWorld
+                    } else Vec3.ZERO
+                    val camPos = if (effectiveRenderMode == BattleRenderMode.ARCORE_3D) {
+                        arController.latestCameraRay?.origin ?: Vec3.ZERO
+                    } else Vec3.ZERO
+                    val anchorState = if (effectiveRenderMode == BattleRenderMode.ARCORE_3D) {
+                        arController.anchorTrackingState
+                    } else "3DOF_VIRTUAL"
+                    val xfDiff = if (effectiveRenderMode == BattleRenderMode.ARCORE_3D) {
+                        arController.anchorPoseTransformDiffMeters
+                    } else 0f
+                    val stabilityReport = remember(
+                        tracked, uiState.yawDeg, uiState.pitchDeg, anchorPos, camPos, anchorState, xfDiff
+                    ) {
+                        stabilityTracker.record(
+                            trackedLabel = tracked?.let { "${it.kind.name}#${it.id}" } ?: "none",
+                            enemyWorldPos = tracked?.let { anchorPos + it.localPos } ?: Vec3.ZERO,
+                            enemyLocalPos = tracked?.localPos ?: Vec3.ZERO,
+                            cameraPos = camPos,
+                            anchorPos = anchorPos,
+                            anchorTrackingState = anchorState,
+                            yawDeg = uiState.yawDeg,
+                            pitchDeg = uiState.pitchDeg,
+                            isNetworkEntity = false,
+                            transformDiffMeters = xfDiff
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 178.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ProjectionDebugCard(
+                            specs = cameraOpticalSpecs,
+                            isScoped = uiState.isScoped,
+                            isAiFrozen = uiState.debugFreezeEnemies,
+                            lockedEntityId = uiState.lockedEntityId,
+                            renderMode = effectiveRenderMode,
+                            onToggleFreezeAi = {
+                                battleEngine.setDebugFreezeEnemies(!uiState.debugFreezeEnemies)
+                            }
+                        )
+                        RadarDebugPanel(report = radarReport)
+                        StabilityDebugPanel(report = stabilityReport)
+                    }
                 }
 
                 // Health & Shield Mini HUD + Virtual Arena Indicator
@@ -683,13 +746,6 @@ fun BattleScreen(
                             .testTag("defuse_bomb_button"),
                         contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .fillMaxHeight()
-                                .fillMaxWidth(uiState.bombDefuseProgress.coerceIn(0f, 1f))
-                                .background(NeonGreen.copy(alpha = 0.35f))
-                        )
                         val pct = (uiState.bombDefuseProgress * 100).toInt()
                         Text(
                             text = if (uiState.isDefusingBomb) "در حال خنثی‌سازی... ${formatPercent(pct)}" else "نگه دارید برای خنثی‌سازی بمب",
@@ -712,40 +768,35 @@ fun BattleScreen(
                         battleEngine.throwGear(type)
                     }
                 }
-                val wideHud = LocalConfiguration.current.screenWidthDp >= 700
-                val throwables: @Composable (Modifier) -> Unit = { slot ->
-                    Row(
-                        modifier = slot,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-                    ) {
-                        ThrowableChip(
-                            type = ThrowableType.FRAG,
-                            icon = Icons.Default.LocalFireDepartment,
-                            remainingMs = uiState.cooldownFragMs,
-                            onClick = { onThrow(ThrowableType.FRAG) }
-                        )
-                        ThrowableChip(
-                            type = ThrowableType.FLASH,
-                            icon = Icons.Default.FlashOn,
-                            remainingMs = uiState.cooldownFlashMs,
-                            onClick = { onThrow(ThrowableType.FLASH) }
-                        )
-                        ThrowableChip(
-                            type = ThrowableType.EMP,
-                            icon = Icons.Default.Bolt,
-                            remainingMs = uiState.cooldownEmpMs,
-                            onClick = { onThrow(ThrowableType.EMP) }
-                        )
-                    }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+                ) {
+                    ThrowableChip(
+                        type = ThrowableType.FRAG,
+                        icon = Icons.Default.LocalFireDepartment,
+                        remainingMs = uiState.cooldownFragMs,
+                        onClick = { onThrow(ThrowableType.FRAG) }
+                    )
+                    ThrowableChip(
+                        type = ThrowableType.FLASH,
+                        icon = Icons.Default.FlashOn,
+                        remainingMs = uiState.cooldownFlashMs,
+                        onClick = { onThrow(ThrowableType.FLASH) }
+                    )
+                    ThrowableChip(
+                        type = ThrowableType.EMP,
+                        icon = Icons.Default.Bolt,
+                        remainingMs = uiState.cooldownEmpMs,
+                        onClick = { onThrow(ThrowableType.EMP) }
+                    )
                 }
-                if (!wideHud) throwables(Modifier.fillMaxWidth())
 
                 // Weapon info + Fire / Reload / Scope / Switch
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     // Left cluster: Weapon Card + Switch
                     GlassCard(
@@ -778,8 +829,6 @@ fun BattleScreen(
                         }
                     }
 
-                    if (wideHud) throwables(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
-
                     // Secondary actions: Flashlight, Scope & Reload
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         CircleHudAction(
@@ -808,7 +857,7 @@ fun BattleScreen(
                     // Big Neon Trigger Fire Button
                     Box(
                         modifier = Modifier
-                            .size(84.dp)
+                            .size(76.dp)
                             .clip(CircleShape)
                             .background(
                                 Brush.radialGradient(
@@ -848,7 +897,6 @@ fun BattleScreen(
                         )
                     }
                 }
-                }
             }
         }
 
@@ -856,7 +904,6 @@ fun BattleScreen(
         if (uiState.isPaused && uiState.summary == null) {
             AlertDialog(
                 onDismissRequest = { battleEngine.togglePause(false) },
-                properties = DialogProperties(dismissOnClickOutside = false),
                 containerColor = CyberGlassStrong,
                 title = { Text("توقف نبرد", color = TextPrimary, fontWeight = FontWeight.Bold) },
                 text = { Text("می‌خواهید مأموریت را ادامه دهید یا به منوی اصلی بازگردید؟", color = TextSecondary) },
@@ -879,7 +926,6 @@ fun BattleScreen(
         uiState.summary?.let { summary ->
             AlertDialog(
                 onDismissRequest = onExitBattle,
-                properties = DialogProperties(dismissOnClickOutside = false),
                 containerColor = CyberGlassStrong,
                 title = {
                     Text(
@@ -1119,12 +1165,183 @@ private fun CameraPermissionGate(
 }
 
 @Composable
+private fun ProjectionDebugCard(
+    specs: CameraOpticalSpecs?,
+    isScoped: Boolean,
+    isAiFrozen: Boolean,
+    lockedEntityId: Long?,
+    renderMode: BattleRenderMode,
+    onToggleFreezeAi: () -> Unit
+) {
+    val resolved = specs ?: CameraProjectionMath.buildAspectFallbackSpecs(
+        viewWidthPx = 1920,
+        viewHeightPx = 1080,
+        zoomRatio = if (isScoped) CameraProjectionMath.DESIRED_SCOPE_ZOOM_MULTIPLIER else 1.0f,
+        scopeActive = isScoped,
+        sourceLabel = if (renderMode == BattleRenderMode.ARCORE_3D) "ARCORE_6DOF_NATIVE" else "FALLBACK_NO_CAMERA2_SPECS"
+    )
+    val errSample = remember(resolved) {
+        CameraProjectionMath.compareLegacyVsPinhole(
+            offsetYawDeg = 15f,
+            offsetPitchDeg = 10f,
+            specs = resolved
+        )
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xDC050B14))
+            .border(1.dp, ElectricBlue.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "CAM PROJ | ${resolved.sourceLabel} | id=${resolved.cameraId}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = if (resolved.isMeasuredFromHardware) NeonGreen else NeonAmber
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isAiFrozen) TacticalRed.copy(alpha = 0.3f) else Color(0x6612294A))
+                        .border(1.dp, if (isAiFrozen) TacticalRed else NeonCyan, RoundedCornerShape(8.dp))
+                        .clickable(onClick = onToggleFreezeAi)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .testTag("debug_freeze_ai_button")
+                ) {
+                    Text(
+                        text = if (isAiFrozen) "AI متوقف (روشن)" else "توقف AI (تست)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (isAiFrozen) TacticalRed else NeonCyan
+                    )
+                }
+            }
+            Text(
+                text = String.format(
+                    java.util.Locale.US,
+                    "sensor=%.2fx%.2fmm f=%.2fmm ori=%d° prev=%dx%d view=%dx%d",
+                    resolved.sensorWidthMm,
+                    resolved.sensorHeightMm,
+                    resolved.focalLengthMm,
+                    resolved.sensorOrientationDeg,
+                    resolved.previewWidthPx,
+                    resolved.previewHeightPx,
+                    resolved.viewWidthPx,
+                    resolved.viewHeightPx
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = TextPrimary
+            )
+            Text(
+                text = String.format(
+                    java.util.Locale.US,
+                    "FOV native=%.1f°x%.1f° eff=%.1f°x%.1f° zoom=%.2fx [%.2f..%.2f] lock=%s",
+                    resolved.nativeSensorHFovDeg,
+                    resolved.nativeSensorVFovDeg,
+                    resolved.effectiveViewHFovDeg,
+                    resolved.effectiveViewVFovDeg,
+                    resolved.zoomRatio,
+                    resolved.minZoomRatio,
+                    resolved.maxZoomRatio,
+                    lockedEntityId?.toString() ?: "none"
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = NeonCyan
+            )
+            if (errSample != null) {
+                Text(
+                    text = String.format(
+                        java.util.Locale.US,
+                        "legacy(0.52/0.44/0.72) err@(15°,10°): dx=%.1fpx dy=%.1fpx",
+                        errSample.errorXPx,
+                        errSample.errorYPx
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NeonAmber
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalCamera2Interop::class)
+private fun readCameraOpticalSpecs(
+    camera: Camera,
+    preview: Preview,
+    viewWidthPx: Int,
+    viewHeightPx: Int,
+    scopeActive: Boolean
+): CameraOpticalSpecs {
+    val zoomState = camera.cameraInfo.zoomState.value
+    val curZoom = zoomState?.zoomRatio ?: 1.0f
+    val minZoom = zoomState?.minZoomRatio ?: 1.0f
+    val maxZoom = zoomState?.maxZoomRatio ?: 1.0f
+    val resInfo = preview.resolutionInfo?.resolution
+    val prevW = resInfo?.width ?: 0
+    val prevH = resInfo?.height ?: 0
+    return try {
+        val c2Info = Camera2CameraInfo.from(camera.cameraInfo)
+        val sensorSize = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+        val focals = c2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+        val sensorOri = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        val focalMm = focals?.firstOrNull() ?: 0f
+        if (sensorSize != null && focalMm > 0f) {
+            CameraProjectionMath.computeCameraOpticalSpecs(
+                cameraId = c2Info.cameraId,
+                sensorWidthMm = sensorSize.width,
+                sensorHeightMm = sensorSize.height,
+                focalLengthMm = focalMm,
+                sensorOrientationDeg = sensorOri,
+                previewWidthPx = prevW,
+                previewHeightPx = prevH,
+                viewWidthPx = viewWidthPx,
+                viewHeightPx = viewHeightPx,
+                zoomRatio = curZoom,
+                minZoomRatio = minZoom,
+                maxZoomRatio = maxZoom,
+                scopeActive = scopeActive
+            )
+        } else {
+            CameraProjectionMath.buildAspectFallbackSpecs(
+                viewWidthPx = viewWidthPx,
+                viewHeightPx = viewHeightPx,
+                zoomRatio = curZoom,
+                scopeActive = scopeActive,
+                sourceLabel = "FALLBACK_MISSING_SENSOR_CHARACTERISTICS"
+            )
+        }
+    } catch (_: Exception) {
+        CameraProjectionMath.buildAspectFallbackSpecs(
+            viewWidthPx = viewWidthPx,
+            viewHeightPx = viewHeightPx,
+            zoomRatio = curZoom,
+            scopeActive = scopeActive,
+            sourceLabel = "FALLBACK_CAMERA2_INTEROP_ERROR"
+        )
+    }
+}
+
+@Composable
 private fun CameraLivePreview(
+    isScoped: Boolean,
+    onOpticalSpecsChanged: (CameraOpticalSpecs) -> Unit,
     onCameraError: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val latestScoped by rememberUpdatedState(isScoped)
+    val latestSpecsCallback by rememberUpdatedState(onOpticalSpecsChanged)
+    var boundCamera by remember { mutableStateOf<Camera?>(null) }
+    var boundPreview by remember { mutableStateOf<Preview?>(null) }
+    var viewSizePx by remember { mutableStateOf(1920 to 1080) }
+
     val previewView = remember(context) {
         PreviewView(context).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -1132,6 +1349,57 @@ private fun CameraLivePreview(
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
             scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+    }
+
+    // Synchronize real CameraX optical/digital zoom with Scope toggle
+    LaunchedEffect(boundCamera, isScoped) {
+        val cam = boundCamera ?: return@LaunchedEffect
+        val zs = cam.cameraInfo.zoomState.value
+        val minZ = zs?.minZoomRatio ?: 1.0f
+        val maxZ = zs?.maxZoomRatio ?: 1.0f
+        val targetZoom = CameraProjectionMath.computeTargetScopeZoom(
+            isScoped = isScoped,
+            minZoomRatio = minZ,
+            maxZoomRatio = maxZ
+        )
+        try {
+            cam.cameraControl.setZoomRatio(targetZoom)
+        } catch (_: Exception) {}
+        boundPreview?.let { prev ->
+            latestSpecsCallback(readCameraOpticalSpecs(cam, prev, viewSizePx.first, viewSizePx.second, isScoped))
+        }
+    }
+
+    // Recompute effective FOV whenever viewport dimensions change
+    LaunchedEffect(boundCamera, boundPreview, viewSizePx) {
+        val cam = boundCamera ?: return@LaunchedEffect
+        val prev = boundPreview ?: return@LaunchedEffect
+        latestSpecsCallback(readCameraOpticalSpecs(cam, prev, viewSizePx.first, viewSizePx.second, latestScoped))
+    }
+
+    // Observe live zoomState and preview stream state so projection always reflects
+    // the active CameraX zoomRatio and negotiated Preview stream resolution.
+    DisposableEffect(boundCamera, boundPreview, lifecycleOwner, viewSizePx, previewView) {
+        val cam = boundCamera
+        val prev = boundPreview
+        val zoomObserver = androidx.lifecycle.Observer<androidx.camera.core.ZoomState> {
+            if (cam != null && prev != null) {
+                latestSpecsCallback(readCameraOpticalSpecs(cam, prev, viewSizePx.first, viewSizePx.second, latestScoped))
+            }
+        }
+        val streamObserver = androidx.lifecycle.Observer<PreviewView.StreamState> { state ->
+            if (state == PreviewView.StreamState.STREAMING && cam != null && prev != null) {
+                val vw = previewView.width.takeIf { it > 0 } ?: viewSizePx.first
+                val vh = previewView.height.takeIf { it > 0 } ?: viewSizePx.second
+                latestSpecsCallback(readCameraOpticalSpecs(cam, prev, vw, vh, latestScoped))
+            }
+        }
+        cam?.cameraInfo?.zoomState?.observe(lifecycleOwner, zoomObserver)
+        previewView.previewStreamState.observe(lifecycleOwner, streamObserver)
+        onDispose {
+            cam?.cameraInfo?.zoomState?.removeObserver(zoomObserver)
+            previewView.previewStreamState.removeObserver(streamObserver)
         }
     }
 
@@ -1172,7 +1440,18 @@ private fun CameraLivePreview(
                     previewUseCase = preview
                     val selector = CameraSelector.DEFAULT_BACK_CAMERA
                     cameraProvider.unbindAll()
-                    cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview)
+                    val camera = cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview)
+                    boundCamera = camera
+                    boundPreview = preview
+                    latestSpecsCallback(
+                        readCameraOpticalSpecs(
+                            camera = camera,
+                            preview = preview,
+                            viewWidthPx = previewView.width.takeIf { it > 0 } ?: viewSizePx.first,
+                            viewHeightPx = previewView.height.takeIf { it > 0 } ?: viewSizePx.second,
+                            scopeActive = latestScoped
+                        )
+                    )
                 } catch (_: Exception) {
                     onCameraError()
                 }
@@ -1182,6 +1461,8 @@ private fun CameraLivePreview(
         }
         onDispose {
             disposed = true
+            boundCamera = null
+            boundPreview = null
             displayManager?.unregisterDisplayListener(displayListener)
             try {
                 boundProvider?.unbindAll()
@@ -1190,7 +1471,11 @@ private fun CameraLivePreview(
     }
 
     AndroidView(
-        modifier = modifier,
+        modifier = modifier.onSizeChanged { sz ->
+            if (sz.width > 0 && sz.height > 0) {
+                viewSizePx = sz.width to sz.height
+            }
+        },
         factory = { previewView }
     )
 }

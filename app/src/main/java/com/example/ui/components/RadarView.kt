@@ -226,3 +226,69 @@ fun RadarDebugPanel(
         }
     }
 }
+
+/**
+ * Compact toggleable transform-stability diagnostics card showing enemy World/Local
+ * positions, camera pose, anchor tracking state, world-pos change count, per-frame delta,
+ * change source (AI / ARCore / Network / STATIC), and transform alignment difference.
+ */
+@Composable
+fun StabilityDebugPanel(
+    report: com.example.game.radar.StabilityDebugReport,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xDC050B14))
+            .border(1.dp, NeonAmber.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = String.format(
+                    Locale.US,
+                    "STABILITY [%s] | changes=%d dFrame=%.4fm src=%s",
+                    report.trackedLabel,
+                    report.worldPosChangeCount,
+                    report.lastDeltaMeters,
+                    report.lastChangeSource.label
+                ),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                color = NeonAmber
+            )
+            Text(
+                text = String.format(
+                    Locale.US,
+                    "world=(%.2f,%.2f,%.2f) local=(%.2f,%.2f,%.2f)",
+                    report.enemyWorldPos.x, report.enemyWorldPos.y, report.enemyWorldPos.z,
+                    report.enemyLocalPos.x, report.enemyLocalPos.y, report.enemyLocalPos.z
+                ),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                color = TextPrimary
+            )
+            Text(
+                text = String.format(
+                    Locale.US,
+                    "cam=(%.2f,%.2f,%.2f) yaw=%.1f° pitch=%.1f°",
+                    report.cameraPos.x, report.cameraPos.y, report.cameraPos.z,
+                    report.yawDeg, report.pitchDeg
+                ),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                color = NeonCyan
+            )
+            Text(
+                text = String.format(
+                    Locale.US,
+                    "anchor=(%.2f,%.2f,%.2f) state=%s xfDiff=%.4fm",
+                    report.anchorPos.x, report.anchorPos.y, report.anchorPos.z,
+                    report.anchorTrackingState,
+                    report.transformDiffMeters
+                ),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                color = if (report.transformDiffMeters > 0.01f) TacticalRed else NeonGreen
+            )
+        }
+    }
+}

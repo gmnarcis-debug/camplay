@@ -922,3 +922,127 @@ fun RedlineCompactPromoCard(
         }
     }
 }
+
+/**
+ * Compact full-width horizontal showcase strip for landscape mode so all four
+ * official Redline Soft apps stay permanently visible on the main screen with
+ * zero scrolling required.
+ */
+@Composable
+fun RedlineAppsLandscapeStrip(
+    onShowAll: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val apps = RedlineApps.all
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("redline_apps_landscape_strip"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Compact label button that opens the full showcase dialog
+        Row(
+            modifier = Modifier
+                .height(48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(NeonCyan.copy(alpha = 0.14f))
+                .border(1.dp, NeonCyan.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                .clickable(onClick = onShowAll)
+                .padding(horizontal = 8.dp)
+                .testTag("redline_strip_more_button"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Apps,
+                contentDescription = "مشاهده کامل اپ‌های ما",
+                tint = NeonCyan,
+                modifier = Modifier.size(16.dp)
+            )
+            Column(verticalArrangement = Arrangement.Center) {
+                Text(
+                    text = "اپ‌های ما",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.5.sp,
+                        lineHeight = 11.sp
+                    ),
+                    color = NeonCyan,
+                    maxLines = 1
+                )
+                Text(
+                    text = "مشاهده همه",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 8.sp,
+                        lineHeight = 10.sp
+                    ),
+                    color = TextSecondary,
+                    maxLines = 1
+                )
+            }
+        }
+
+        // All four app cards visible side-by-side across the full width
+        apps.forEach { app ->
+            val cardShape = RoundedCornerShape(12.dp)
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .clip(cardShape)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                app.accentColor.copy(alpha = 0.20f),
+                                Color(0xEC08162B)
+                            )
+                        )
+                    )
+                    .border(1.dp, app.accentColor.copy(alpha = 0.65f), cardShape)
+                    .clickable { RedlineApps.openInCafeBazaar(context, app) }
+                    .padding(horizontal = 7.dp)
+                    .testTag("redline_landscape_app_${app.id}"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                RedlineAppIconBadge(
+                    app = app,
+                    size = 32.dp,
+                    cornerRadius = 9.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = app.titleFa,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.5.sp,
+                            lineHeight = 12.5.sp
+                        ),
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${app.tagFa} • بازار",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 8.5.sp,
+                            lineHeight = 10.5.sp
+                        ),
+                        color = app.accentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = "باز کردن ${app.titleFa} در کافه‌بازار",
+                    tint = app.accentColor.copy(alpha = 0.9f),
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+        }
+    }
+}

@@ -149,6 +149,7 @@ data class BattleUiState(
     val headshotFlashAlpha: Float = 0f,
     val dangerProximityLevel: Float = 0f,
     val popups: List<HitPopup> = emptyList(),
+    val debugFreezeEnemies: Boolean = false,
     val summary: BattleSummary? = null
 ) {
     val activeStats: WeaponComputedStats get() = if (usingPrimary) primaryStats else secondaryStats
@@ -193,8 +194,6 @@ class BattleEngine(
         spawnCooldownMs = 1200L
         bombTickAccumMs = 0L
         summaryReported = false
-        touchYawOffset = 0f
-        touchPitchOffset = 0f
         activeDifficulty = difficulty
         activeLowEffects = lowEffectsMode
 
@@ -230,30 +229,14 @@ class BattleEngine(
         )
     }
 
-    // Touch drag is kept as an offset so the next sensor sample does not undo it.
-    private var touchYawOffset = 0f
-    private var touchPitchOffset = 0f
-
-    fun resetTouchAim() {
-        touchYawOffset = 0f
-        touchPitchOffset = 0f
-    }
-
     fun updateOrientation(yawDeg: Float, pitchDeg: Float) {
         _state.update { s ->
             if (!s.isRunning || s.isPaused) s
-            else s.copy(
-                yawDeg = SensorTracker.normalizeAngle(yawDeg + touchYawOffset),
-                pitchDeg = (pitchDeg + touchPitchOffset).coerceIn(-55f, 55f)
-            )
+            else s.copy(yawDeg = SensorTracker.normalizeAngle(yawDeg), pitchDeg = pitchDeg.coerceIn(-55f, 55f))
         }
     }
 
     fun applyTouchPan(deltaYawDeg: Float, deltaPitchDeg: Float) {
-        val current = _state.value
-        if (!current.isRunning || current.isPaused) return
-        touchYawOffset += deltaYawDeg
-        touchPitchOffset = (touchPitchOffset + deltaPitchDeg).coerceIn(-104f, 104f)
         _state.update { s ->
             if (!s.isRunning || s.isPaused) s
             else s.copy(
@@ -264,11 +247,20 @@ class BattleEngine(
     }
 
     fun togglePause(paused: Boolean) {
-        _state.update { it.copy(isPaused = paused, isDefusingBomb = it.isDefusingBomb && !paused) }
+        _state.update { it.copy(isPaused = paused) }
     }
 
     fun toggleScope() {
         _state.update { it.copy(isScoped = !it.isScoped) }
+    }
+
+    /**
+     * Debug-only toggle to freeze all enemy AI motion (yaw, pitch, bobbing, drift,
+     * distance oscillation, and incoming attack timer) so sensor/projection drift
+     * can be isolated cleanly without affecting normal gameplay (defaults to false).
+     */
+    fun setDebugFreezeEnemies(frozen: Boolean) {
+        _state.update { it.copy(debugFreezeEnemies = frozen) }
     }
 
     fun toggleFlashLight() {
@@ -576,7 +568,8 @@ class BattleEngine(
         var comboSurge = s.comboSurgeAlpha
         val splash = stats.weapon.splashRadiusDeg
 
-        val targetId = findBestTargetId(s.entities, s.yawDeg, s.pitchDeg, allowBomb = false)
+        val scopeHitMult = if (s.isScoped) 1.25f else 1.0f
+        val targetId = findBestTargetId(s.entities, s.yawDeg, s.pitchDeg, allowBomb = false, scopeHitMult = scopeHitMult)
 
         for (e in s.entities) {
             if (e.kind == EntityKind.BOMB_UNIT) {
@@ -785,7 +778,7 @@ class BattleEngine(
     }
 
     fun step(deltaMsRaw: Long, useSpatialAim: Boolean = false, onFinished: (BattleSummary) -> Unit) {
-        val dt = deltaMsRaw.coerceIn(1L, 64L)
+        val dt = deltaMsRaw.coerceIn(8L, 64L)
         val s = _state.value
         if (!s.isRunning || s.isPaused || s.summary != null) return
 
@@ -930,37 +923,50 @@ class BattleEngine(
                 e.kind == EntityKind.BOSS_OVERLORD && bossPhase == 2 -> 1.45f
                 else -> 1.0f
             }
-            val nextPhase = e.bobPhase + dtSec * when (e.kind) {
-                EntityKind.SCOUT_DRONE -> 2.8f
-                EntityKind.HEAVY_DRONE -> 1.65f
-                EntityKind.BOSS_OVERLORD -> 2.1f * phaseSpeedMult
-                EntityKind.PRACTICE_TARGET -> 1.9f
-                EntityKind.BOMB_UNIT -> 1.0f
+            val frozen = s.debugFreezeEnemies
+            val nextPhase = if (frozen) {
+                e.bobPhase
+            } else {
+                e.bobPhase + dtSec * when (e.kind) {
+                    EntityKind.SCOUT_DRONE -> 2.8f
+                    EntityKind.HEAVY_DRONE -> 1.65f
+                    EntityKind.BOSS_OVERLORD -> 2.1f * phaseSpeedMult
+                    EntityKind.PRACTICE_TARGET -> 1.9f
+                    EntityKind.BOMB_UNIT -> 1.0f
+                }
             }
             val weaveMod = if (e.kind == EntityKind.SCOUT_DRONE || (e.kind == EntityKind.BOSS_OVERLORD && bossPhase >= 2)) {
                 1f + 0.35f * sin(nextPhase * 0.7f)
             } else 1f
-            val nextYaw = if (!stunned && e.kind != EntityKind.BOMB_UNIT) {
+            val nextYaw = if (!frozen && !stunned && e.kind != EntityKind.BOMB_UNIT) {
                 SensorTracker.normalizeAngle(e.yawDeg + e.driftSpeedYaw * phaseSpeedMult * weaveMod * dtSec)
             } else e.yawDeg
-            val nextPitch = when (e.kind) {
-                EntityKind.BOMB_UNIT -> e.pitchDeg
-                EntityKind.PRACTICE_TARGET -> (e.pitchDeg + sin(nextPhase) * 3.8f * dtSec).coerceIn(-20f, 24f)
-                EntityKind.SCOUT_DRONE -> (e.pitchDeg + sin(nextPhase) * 6.5f * dtSec).coerceIn(-24f, 26f)
-                EntityKind.HEAVY_DRONE -> (e.pitchDeg + sin(nextPhase) * 3.2f * dtSec).coerceIn(-20f, 22f)
-                EntityKind.BOSS_OVERLORD -> (e.pitchDeg + sin(nextPhase * 0.9f) * (4.5f * phaseSpeedMult) * dtSec).coerceIn(-16f, 22f)
+            val nextPitch = if (frozen) {
+                e.pitchDeg
+            } else {
+                when (e.kind) {
+                    EntityKind.BOMB_UNIT -> e.pitchDeg
+                    EntityKind.PRACTICE_TARGET -> (e.pitchDeg + sin(nextPhase) * 3.8f * dtSec).coerceIn(-20f, 24f)
+                    EntityKind.SCOUT_DRONE -> (e.pitchDeg + sin(nextPhase) * 6.5f * dtSec).coerceIn(-24f, 26f)
+                    EntityKind.HEAVY_DRONE -> (e.pitchDeg + sin(nextPhase) * 3.2f * dtSec).coerceIn(-20f, 22f)
+                    EntityKind.BOSS_OVERLORD -> (e.pitchDeg + sin(nextPhase * 0.9f) * (4.5f * phaseSpeedMult) * dtSec).coerceIn(-16f, 22f)
+                }
             }
-            val nextDist = when (e.kind) {
-                EntityKind.SCOUT_DRONE -> (e.distanceMeters + cos(nextPhase * 0.45f) * 0.14f * dtSec).coerceIn(2.0f, 4.1f)
-                EntityKind.BOSS_OVERLORD -> (e.distanceMeters + sin(nextPhase * 0.55f) * 0.22f * dtSec).coerceIn(2.6f, 4.3f)
-                else -> e.distanceMeters
+            val nextDist = if (frozen) {
+                e.distanceMeters
+            } else {
+                when (e.kind) {
+                    EntityKind.SCOUT_DRONE -> (e.distanceMeters + cos(nextPhase * 0.45f) * 0.14f * dtSec).coerceIn(2.0f, 4.1f)
+                    EntityKind.BOSS_OVERLORD -> (e.distanceMeters + sin(nextPhase * 0.55f) * 0.22f * dtSec).coerceIn(2.6f, 4.3f)
+                    else -> e.distanceMeters
+                }
             }
 
             var nextCooldown = e.attackCooldownMs
             var attackFlashMs = (e.attackFlashMs - dt).coerceAtLeast(0L)
             var shieldFlashMs = (e.shieldFlashMs - dt).coerceAtLeast(0L)
             val nextEntry = (e.entryProgress + dtSec * 0.95f).coerceAtMost(1f)
-            if (!stunned && e.kind in setOf(EntityKind.SCOUT_DRONE, EntityKind.HEAVY_DRONE, EntityKind.BOSS_OVERLORD)) {
+            if (!frozen && !stunned && e.kind in setOf(EntityKind.SCOUT_DRONE, EntityKind.HEAVY_DRONE, EntityKind.BOSS_OVERLORD)) {
                 nextCooldown -= dt
                 if (nextCooldown in 1L..460L && attackFlashMs == 0L) {
                     attackFlashMs = 420L
@@ -996,7 +1002,7 @@ class BattleEngine(
                     nextCooldown = (baseCooldown * activeDifficulty.attackCooldownMult).toLong().coerceAtLeast(850L)
                 }
             }
-            val nextLocal = Vec3.fromSpherical(nextYaw, nextPitch, nextDist)
+            val nextLocal = if (frozen) e.localPos else Vec3.fromSpherical(nextYaw, nextPitch, nextDist)
             e.copy(
                 yawDeg = nextYaw,
                 pitchDeg = nextPitch,
@@ -1129,7 +1135,13 @@ class BattleEngine(
             lockedHead = bestTargetId != null && s.lockedIsHeadshot
             isBombTargeted = updatedEntities.any { it.kind == EntityKind.BOMB_UNIT } && s.isBombTargeted
         } else {
-            bestTargetId = findBestTargetId(updatedEntities, s.yawDeg, s.pitchDeg, allowBomb = false)
+            bestTargetId = findBestTargetId(
+                updatedEntities,
+                s.yawDeg,
+                s.pitchDeg,
+                allowBomb = false,
+                scopeHitMult = if (s.isScoped) 1.25f else 1.0f
+            )
             val bestTarget = updatedEntities.firstOrNull { it.id == bestTargetId }
             lockedHead = bestTarget != null &&
                 angleDistance(s.yawDeg, s.pitchDeg, bestTarget.yawDeg, bestTarget.pitchDeg) <= bestTarget.hitRadiusDeg * 0.44f
@@ -1794,12 +1806,13 @@ class BattleEngine(
         entities: List<BattleEntity>,
         yaw: Float,
         pitch: Float,
-        allowBomb: Boolean
+        allowBomb: Boolean,
+        scopeHitMult: Float = 1.0f
     ): Long? {
         return entities
             .filter { allowBomb || it.kind != EntityKind.BOMB_UNIT }
             .map { it to angleDistance(yaw, pitch, it.yawDeg, it.pitchDeg) }
-            .filter { (e, d) -> d <= e.hitRadiusDeg * 1.15f }
+            .filter { (e, d) -> d <= e.hitRadiusDeg * scopeHitMult }
             .minByOrNull { it.second }
             ?.first?.id
     }

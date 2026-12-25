@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,10 +22,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
@@ -34,6 +33,7 @@ import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -388,20 +388,21 @@ fun ArmoryScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                // Header row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.Build, null, tint = NeonCyan, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Build, null, tint = NeonCyan, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "اسلحه‌خانه و شخصی‌سازی",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -411,30 +412,206 @@ fun ArmoryScreen(
                         TopResourceBar(coins = playerState.coins, level = rank.level)
                     }
                 }
+
+                // Slim full-width weapon selector strip (all weapons accessible in 1 row)
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(WeaponId.entries) { weapon ->
+                        val unlocked = weapon.id in playerState.unlockedWeapons
+                        val selected = weapon == selectedWeapon
+                        val isPrim = playerState.primaryWeapon == weapon
+                        val isSec = playerState.secondaryWeapon == weapon
+                        GlassCard(
+                            borderColor = if (selected) NeonCyan else Color(0x382979FF),
+                            containerColor = if (selected) NeonCyan.copy(alpha = 0.18f) else Color(0xAA0C1D36),
+                            cornerRadius = 12.dp,
+                            onClick = { selectedWeapon = weapon },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("weapon_card_${weapon.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (!unlocked) {
+                                    Icon(Icons.Default.Lock, "قفل", tint = NeonAmber, modifier = Modifier.size(14.dp))
+                                } else if (isPrim || isSec) {
+                                    Icon(Icons.Default.CheckCircle, "تجهیز شده", tint = NeonGreen, modifier = Modifier.size(14.dp))
+                                }
+                                Column {
+                                    Text(
+                                        text = weapon.titleFa,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = if (selected) TextPrimary else TextSecondary,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = when {
+                                            isPrim -> "اصلی • ${weapon.code}"
+                                            isSec -> "فرعی • ${weapon.code}"
+                                            !unlocked -> "قفل • ${weapon.unlockCost.fa()}"
+                                            else -> weapon.code
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (!unlocked) NeonAmber else if (selected) NeonCyan else TextSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2-column body: compact weapon stats/actions + attachment slot selector/list
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    GlassCard(
+                        borderColor = stats.beamColor.copy(alpha = 0.7f),
+                        cornerRadius = 16.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.GpsFixed, null, tint = stats.beamColor, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "${selectedWeapon.titleFa} • ${selectedWeapon.code}",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = selectedWeapon.category.labelFa,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = stats.beamColor,
+                                    maxLines = 1
+                                )
+                            }
+
+                            // Laser beam preview strip
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(Color.Transparent, stats.beamColor, Color.White, stats.beamColor)
+                                        )
+                                    )
+                            )
+
+                            // Compact 2x2 stat grid
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                CyberStatBar("آسیب", stats.damage.fa(), stats.damage / 155f, stats.beamColor, Modifier.weight(1f))
+                                CyberStatBar("دقت", "${stats.accuracy.fa()}٪", stats.accuracy / 100f, NeonCyan, Modifier.weight(1f))
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                CyberStatBar("خشاب", "${stats.magSize.fa()} تیر", stats.magSize / 80f, ElectricBlue, Modifier.weight(1f))
+                                CyberStatBar("تحرک", "${stats.mobility.fa()}٪", stats.mobility / 100f, NeonGreen, Modifier.weight(1f))
+                            }
+
+                            Spacer(modifier = Modifier.weight(1f))
+
+                            if (!isUnlocked) {
+                                NeonGradientButton(
+                                    text = "آزادسازی با ${selectedWeapon.unlockCost.fa()} سکه",
+                                    icon = Icons.Default.MonetizationOn,
+                                    colors = listOf(NeonAmber, Color(0xFFFF8F00)),
+                                    onClick = { onUnlockWeapon(selectedWeapon) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("unlock_weapon_button")
+                                )
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    NeonGradientButton(
+                                        text = if (isPrimary) "اصلی فعال" else "انتخاب اصلی",
+                                        enabled = !isPrimary,
+                                        onClick = { onEquipPrimary(selectedWeapon) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("equip_primary_button")
+                                    )
+                                    if (selectedWeapon.isSecondaryEligible) {
+                                        NeonGradientButton(
+                                            text = if (isSecondary) "فرعی فعال" else "انتخاب فرعی",
+                                            enabled = !isSecondary,
+                                            colors = listOf(ElectricBlue, Color(0xFF0052CC)),
+                                            contentColor = TextPrimary,
+                                            onClick = { onEquipSecondary(selectedWeapon) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("equip_secondary_button")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Column(
                         modifier = Modifier
-                            .weight(1.05f)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        weaponCarousel()
-                        weaponPreviewCard()
-                    }
-                    Column(
-                        modifier = Modifier.weight(0.95f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        slotTabsSection()
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            items(AttachmentSlot.entries) { slot ->
+                                val active = slot == selectedSlot
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (active) NeonCyan else Color(0x990D2240))
+                                        .border(1.dp, if (active) NeonCyan else Color(0x4400E5FF), RoundedCornerShape(10.dp))
+                                        .clickable { selectedSlot = slot }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                                        .testTag("slot_tab_${slot.name.lowercase()}")
+                                ) {
+                                    Text(
+                                        text = slot.labelFa,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (active) CyberVoid else TextPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                         LazyColumn(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(bottom = 12.dp)
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            contentPadding = PaddingValues(bottom = 4.dp)
                         ) {
                             items(slotParts, key = { it.id }) { part ->
                                 partRow(part)

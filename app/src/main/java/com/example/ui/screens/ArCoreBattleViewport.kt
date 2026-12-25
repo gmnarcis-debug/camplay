@@ -49,6 +49,15 @@ class ArCoreController {
     var arenaOriginWorld: Vec3 = Vec3.ZERO
 
     @Volatile
+    var hasValidArenaOrigin: Boolean = false
+
+    @Volatile
+    var anchorTrackingState: String = "NONE"
+
+    @Volatile
+    var anchorPoseTransformDiffMeters: Float = 0f
+
+    @Volatile
     var bombAnchorWorld: Vec3? = null
 
     @Volatile
@@ -168,6 +177,8 @@ fun ArCoreBattleViewport(
                 pendingReset = false
                 try { arenaAnchor?.detach() } catch (_: Exception) {}
                 arenaAnchor = null
+                controller.hasValidArenaOrigin = false
+                controller.anchorTrackingState = "RESET"
                 if (uiState.mode == GameMode.BOMB_DEFUSAL) {
                     try { bombAnchor?.detach() } catch (_: Exception) {}
                     bombAnchor = null
@@ -187,7 +198,14 @@ fun ArCoreBattleViewport(
 
                 if (arenaAnchor == null && trackingFrames >= 12) {
                     try {
-                        arenaAnchor = session.createAnchor(camPose)
+                        // Use pure translation (gravity-aligned identity rotation) so AnchorNode
+                        // matches BattleEngine's (arenaOrigin + localPos) raycast & Target Lock 1:1.
+                        val levelPose = com.google.ar.core.Pose.makeTranslation(
+                            camPose.tx(),
+                            camPose.ty(),
+                            camPose.tz()
+                        )
+                        arenaAnchor = session.createAnchor(levelPose)
                     } catch (_: Exception) {
                         // Safe retry on next tracked frame
                     }
@@ -208,11 +226,32 @@ fun ArCoreBattleViewport(
                     }
                 }
 
-                val originPos = safePoseVec3(arenaAnchor) ?: ray.origin
+                val currentAnchor = arenaAnchor
+                val anchorPos = safePoseVec3(currentAnchor)
+                controller.anchorTrackingState = currentAnchor?.trackingState?.name ?: "PENDING"
+                if (anchorPos != null && currentAnchor != null) {
+                    controller.arenaOriginWorld = anchorPos
+                    controller.hasValidArenaOrigin = true
+                    controller.anchorPoseTransformDiffMeters = try {
+                        val sample = floatArrayOf(0f, 0f, -2.5f)
+                        val transformed = currentAnchor.pose.transformPoint(sample)
+                        val linear = floatArrayOf(
+                            anchorPos.x + sample[0],
+                            anchorPos.y + sample[1],
+                            anchorPos.z + sample[2]
+                        )
+                        Vec3(transformed[0], transformed[1], transformed[2])
+                            .distanceTo(Vec3(linear[0], linear[1], linear[2]))
+                    } catch (_: Exception) {
+                        0f
+                    }
+                } else if (!controller.hasValidArenaOrigin) {
+                    controller.arenaOriginWorld = ray.origin
+                }
+                val originPos = controller.arenaOriginWorld
                 val bombWorldPos = safePoseVec3(bombAnchor)
                     ?: uiState.entities.firstOrNull { it.kind == EntityKind.BOMB_UNIT }?.let { originPos + it.localPos }
 
-                controller.arenaOriginWorld = originPos
                 controller.bombAnchorWorld = bombWorldPos
 
                 onAimUpdate(ray, originPos, bombWorldPos)

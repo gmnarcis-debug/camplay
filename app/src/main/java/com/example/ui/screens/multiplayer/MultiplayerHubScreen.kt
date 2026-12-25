@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -84,6 +85,7 @@ fun MultiplayerHubScreen(
     var manualIpInput by remember { mutableStateOf(uiState.localIpAddresses.firstOrNull()?.substringBeforeLast(".")?.plus(".1") ?: "192.168.43.1") }
     var qrPayloadInput by remember { mutableStateOf("") }
     var showQrPaste by remember { mutableStateOf(false) }
+    var hubTab by remember { mutableStateOf(0) } // 0: create room, 1: manual join / QR
 
     val headerBlock: @Composable () -> Unit = {
         Row(
@@ -407,7 +409,7 @@ fun MultiplayerHubScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
@@ -425,17 +427,54 @@ fun MultiplayerHubScreen(
                         .weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    // Start column: Callsign + segmented switcher (Create / Join) — zero scroll
                     Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState()),
+                            .weight(1.02f)
+                            .fillMaxHeight(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        createRoomCard()
-                        manualJoinCard()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("ساخت اتاق جدید", "پیوستن با کد / IP").forEachIndexed { idx, label ->
+                                val active = hubTab == idx
+                                val accent = if (idx == 0) NeonCyan else ElectricBlue
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (active) accent.copy(alpha = 0.22f) else Color(0x990D2240))
+                                        .border(1.dp, if (active) accent else Color(0x332979FF), RoundedCornerShape(10.dp))
+                                        .clickable { hubTab = idx }
+                                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = if (active) accent else TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        if (hubTab == 0) {
+                            createRoomCard()
+                        } else {
+                            manualJoinCard()
+                        }
                     }
+
+                    // End column: Discovered LAN rooms always visible
                     Column(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(0.98f)
+                            .fillMaxHeight(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         discoveredHeader()
@@ -445,7 +484,7 @@ fun MultiplayerHubScreen(
                                 cornerRadius = 14.dp
                             ) {
                                 Text(
-                                    text = "هنوز اتاقی پیدا نشد. اگر روی هات‌اسپات هستید و نام اتاق ظاهر نشد، از کادر «پیوستن با کد اتاق یا IP» استفاده کنید.",
+                                    text = "هنوز اتاقی پیدا نشد. اگر روی هات‌اسپات هستید و نام اتاق ظاهر نشد، تب «پیوستن با کد / IP» را باز کنید.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,
                                     modifier = Modifier.padding(14.dp)
@@ -455,7 +494,7 @@ fun MultiplayerHubScreen(
                             LazyColumn(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(bottom = 10.dp)
+                                contentPadding = PaddingValues(bottom = 8.dp)
                             ) {
                                 items(uiState.discoveredHosts, key = { "${it.hostIp}:${it.roomCode}" }) { host ->
                                     DiscoveredHostCard(

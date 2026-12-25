@@ -40,6 +40,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.components.GlassCard
@@ -170,29 +171,130 @@ fun AboutScreen(modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isLandscape = maxWidth >= 560.dp && maxWidth > maxHeight
         if (isLandscape) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    brandHeader(true)
-                    aboutDescriptionCard()
+                    Row(
+                        modifier = Modifier.weight(0.9f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(58.dp)
+                                .clip(CircleShape)
+                                .border(2.dp, NeonCyan, CircleShape)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_launcher_icon),
+                                contentDescription = stringResource(R.string.app_name),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "نسخه ۱.۰ • ${stringResource(R.string.app_tagline)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NeonCyan,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    GlassCard(
+                        borderColor = NeonCyan.copy(alpha = 0.55f),
+                        cornerRadius = 16.dp,
+                        modifier = Modifier.weight(1.1f)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.about_description),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
                 }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    creditsSection()
-                    actionsSection()
+                    Box(modifier = Modifier.weight(1f)) {
+                        InfoRowCard(
+                            icon = Icons.Default.Code,
+                            label = "توسعه‌دهنده",
+                            value = stringResource(R.string.developer_name),
+                            accent = ElectricBlue,
+                            compact = true
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        InfoRowCard(
+                            icon = Icons.Default.Person,
+                            label = "مدیریت",
+                            value = stringResource(R.string.manager_name),
+                            accent = NeonCyan,
+                            compact = true
+                        )
+                    }
                 }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    NeonGradientButton(
+                        text = stringResource(R.string.btn_contact_support),
+                        icon = Icons.Default.Email,
+                        colors = listOf(ElectricBlue, NeonCyan),
+                        contentColor = CyberVoid,
+                        onClick = { PersianUtils.openHiddenSupportEmail(context) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("about_support_button")
+                    )
+                    NeonGradientButton(
+                        text = stringResource(R.string.btn_rate_bazaar),
+                        icon = Icons.Default.StarRate,
+                        colors = listOf(NeonAmber, Color(0xFFFF8F00)),
+                        contentColor = CyberVoid,
+                        onClick = { PersianUtils.openBazaarComment(context) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("about_rate_bazaar_button")
+                    )
+                }
+
+                Text(
+                    text = stringResource(R.string.support_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         } else {
             LazyColumn(
@@ -215,31 +317,36 @@ private fun InfoRowCard(
     icon: ImageVector,
     label: String,
     value: String,
-    accent: Color
+    accent: Color,
+    compact: Boolean = false
 ) {
     GlassCard(
         borderColor = accent.copy(alpha = 0.48f),
-        cornerRadius = 18.dp,
+        cornerRadius = if (compact) 14.dp else 18.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 9.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(26.dp))
-            Spacer(modifier = Modifier.width(12.dp))
+            Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(if (compact) 22.dp else 26.dp))
+            Spacer(modifier = Modifier.width(if (compact) 8.dp else 12.dp))
             Column {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextSecondary
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    maxLines = 1
                 )
                 Text(
                     text = value,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = TextPrimary
+                    style = (if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
+                        .copy(fontWeight = FontWeight.Bold),
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

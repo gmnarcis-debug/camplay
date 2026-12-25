@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -161,7 +162,7 @@ fun MultiplayerLobbyScreen(
             ) {
                 QrCodeCanvas(
                     payload = uiState.qrPayload,
-                    modifier = Modifier.size(if (compact) 84.dp else 106.dp)
+                    modifier = Modifier.size(if (compact) 72.dp else 106.dp)
                 )
                 Column(
                     modifier = Modifier.weight(1f),
@@ -388,8 +389,8 @@ fun MultiplayerLobbyScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 headerBlock()
                 bannerBlock()
@@ -399,19 +400,66 @@ fun MultiplayerLobbyScreen(
                         .weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    // Start column: QR pairing + horizontal Co-op/PvP + config (fits with zero scroll)
                     Column(
                         modifier = Modifier
                             .weight(1.02f)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         qrPairingCard(true)
-                        modeSelectorBlock()
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LanMatchMode.entries.forEach { mode ->
+                                val selected = room.matchMode == mode
+                                val accent = if (mode == LanMatchMode.COOP) NeonGreen else TacticalRed
+                                GlassCard(
+                                    borderColor = if (selected) accent else Color(0x332979FF),
+                                    containerColor = if (selected) accent.copy(alpha = 0.18f) else Color(0xAA0C1D36),
+                                    cornerRadius = 12.dp,
+                                    onClick = if (isHost) { { onSelectMode(mode) } } else null,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("mp_mode_${mode.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (mode == LanMatchMode.COOP) Icons.Default.Groups else Icons.Default.SportsKabaddi,
+                                            contentDescription = mode.titleFa,
+                                            tint = if (selected) accent else TextSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = mode.titleFa,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = if (selected) TextPrimary else TextSecondary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         modeConfigBlock()
                     }
+
+                    // End column: Player list + side-by-side Ready & Start buttons
                     Column(
-                        modifier = Modifier.weight(0.98f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .weight(0.98f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = "بازیکنان اتاق (${room.players.size.fa()}/${room.maxPlayers.fa()})",
@@ -420,7 +468,7 @@ fun MultiplayerLobbyScreen(
                         )
                         LazyColumn(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             items(room.players, key = { it.playerId }) { player ->
                                 LobbyPlayerCard(
@@ -431,7 +479,35 @@ fun MultiplayerLobbyScreen(
                                 )
                             }
                         }
-                        bottomActionsBlock()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            NeonGradientButton(
+                                text = if (me?.isReady == true) "لغو آمادگی" else "اعلام آمادگی",
+                                icon = Icons.Default.CheckCircle,
+                                colors = if (me?.isReady == true) listOf(NeonGreen, Color(0xFF00B248)) else listOf(ElectricBlue, NeonCyan),
+                                contentColor = CyberVoid,
+                                onClick = onToggleReady,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("mp_ready_btn")
+                            )
+                            if (isHost) {
+                                NeonGradientButton(
+                                    text = if (allReady) "شروع نبرد" else "منتظر آمادگی",
+                                    icon = Icons.Default.PlayArrow,
+                                    colors = listOf(NeonCyan, ElectricBlue),
+                                    enabled = allReady,
+                                    onClick = onStartMatch,
+                                    modifier = Modifier
+                                        .weight(1.1f)
+                                        .height(48.dp)
+                                        .testTag("mp_start_match_btn")
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -12,6 +12,7 @@ import com.example.model.WeaponCategory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.exp
@@ -41,6 +42,10 @@ class SoundAndHaptics(context: Context) {
 
     @Volatile
     var hapticsEnabled: Boolean = true
+
+    fun release() {
+        scope.cancel()
+    }
 
     fun playShot(category: WeaponCategory) {
         if (soundEnabled) {
@@ -208,8 +213,10 @@ class SoundAndHaptics(context: Context) {
         noiseMix: Double,
         volume: Double
     ) {
+        var track: AudioTrack? = null
         try {
             val numSamples = (sampleRate * durationMs) / 1000
+            if (numSamples <= 0) return
             val pcm = ShortArray(numSamples)
             var phase = 0.0
             for (i in 0 until numSamples) {
@@ -222,7 +229,7 @@ class SoundAndHaptics(context: Context) {
                 val sample = ((tone * (1.0 - noiseMix)) + (noise * noiseMix)) * env * volume
                 pcm[i] = (sample * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
             }
-            val track = AudioTrack.Builder()
+            track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_GAME)
@@ -239,15 +246,13 @@ class SoundAndHaptics(context: Context) {
                 .setBufferSizeInBytes(pcm.size * 2)
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
-            try {
-                track.write(pcm, 0, pcm.size)
-                track.play()
-                Thread.sleep(durationMs.toLong() + 25L)
-            } finally {
-                track.release()
-            }
+            track.write(pcm, 0, pcm.size)
+            track.play()
+            Thread.sleep(durationMs.toLong() + 25L)
         } catch (_: Exception) {
             // Safe ignore if audio device is unavailable.
+        } finally {
+            runCatching { track?.release() }
         }
     }
 

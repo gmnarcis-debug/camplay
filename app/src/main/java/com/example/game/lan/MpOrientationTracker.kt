@@ -78,16 +78,10 @@ class MpOrientationTracker(
         }
 
         val relativeYaw = MpSpatialMath.normalizeAngle(rawYaw - (baselineYawDeg ?: 0f))
-        if (!hasSample) {
-            smoothedYawDeg = relativeYaw
-            smoothedPitchDeg = rawPitch
-            hasSample = true
-        } else {
-            // Light low-pass smoothing to kill jitter without introducing lag.
-            smoothedYawDeg = MpSpatialMath.lerpAngleDeg(smoothedYawDeg, relativeYaw, 0.6f)
-            smoothedPitchDeg += (rawPitch - smoothedPitchDeg) * 0.6f
-        }
-        onOrientationChanged(smoothedYawDeg, smoothedPitchDeg)
+        smoothedYawDeg = relativeYaw
+        smoothedPitchDeg = rawPitch
+        hasSample = true
+        onOrientationChanged(relativeYaw, rawPitch)
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit

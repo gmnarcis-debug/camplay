@@ -26,7 +26,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Balance
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CrisisAlert
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Groups
@@ -51,6 +53,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +76,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.PlayerPreferencesRepository
 import com.example.data.PlayerState
@@ -85,6 +90,7 @@ import kotlinx.coroutines.launch
 import com.example.ui.CareerStats
 import com.example.ui.components.GlassCard
 import com.example.ui.components.NeonGradientButton
+import com.example.ui.components.RedlineAppsLandscapeStrip
 import com.example.ui.components.RedlineAppsSection
 import com.example.ui.components.TopResourceBar
 import com.example.ui.theme.CyberGlassStrong
@@ -121,6 +127,7 @@ fun LobbyScreen(
     val coroutineScope = rememberCoroutineScope()
     var showSafetyDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showAppsDialog by remember { mutableStateOf(false) }
     val rank = remember(playerState.xp) { RankInfo.fromXp(playerState.xp) }
     val primaryStats = remember(playerState.primaryWeapon, playerState.weaponLoadouts, playerState.evenFooting) {
         WeaponComputedStats.compute(
@@ -134,7 +141,7 @@ fun LobbyScreen(
         RedlineApps.all[idx]
     }
 
-    val topHeader: @Composable () -> Unit = {
+    val topHeader: @Composable (Boolean) -> Unit = { showAppsPill ->
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -142,6 +149,36 @@ fun LobbyScreen(
         ) {
             Box(modifier = Modifier.weight(1f)) {
                 TopResourceBar(coins = playerState.coins, level = rank.level)
+            }
+            if (showAppsPill) {
+                Row(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(NeonCyan.copy(alpha = 0.14f))
+                        .border(1.dp, NeonCyan.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                        .clickable { showAppsDialog = true }
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                        .testTag("open_redline_apps_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Apps,
+                        contentDescription = "اپ‌های ردلاین سافت",
+                        tint = NeonCyan,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "اپ‌های ما (${RedlineApps.all.size.fa()})",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
+                        ),
+                        color = NeonCyan,
+                        maxLines = 1
+                    )
+                }
             }
             IconButton(
                 onClick = { showSettingsDialog = true },
@@ -537,10 +574,10 @@ fun LobbyScreen(
         }
     }
 
-    val actionButtons: @Composable (Boolean) -> Unit = { compact ->
-        val startButton: @Composable (Modifier) -> Unit = { slot ->
+    val actionButtons: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             NeonGradientButton(
-                text = if (compact) "شروع نبرد" else "شروع نبرد (${selectedMode.titleFa} • ${playerState.difficulty.titleFa})",
+                text = "شروع نبرد (${selectedMode.titleFa} • ${playerState.difficulty.titleFa})",
                 icon = Icons.Default.PlayArrow,
                 colors = listOf(NeonCyan, ElectricBlue),
                 onClick = {
@@ -550,20 +587,20 @@ fun LobbyScreen(
                         onStartBattle()
                     }
                 },
-                modifier = slot
-                    .height(52.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
                     .testTag("start_battle_button")
             )
-        }
-        val multiplayerButton: @Composable (Modifier) -> Unit = { slot ->
             if (onOpenMultiplayer != null) {
                 GlassCard(
                     borderColor = NeonGreen.copy(alpha = 0.55f),
                     containerColor = NeonGreen.copy(alpha = 0.12f),
                     cornerRadius = 14.dp,
                     onClick = onOpenMultiplayer,
-                    modifier = slot
-                        .height(52.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
                         .testTag("open_multiplayer_button")
                 ) {
                     Row(
@@ -581,7 +618,7 @@ fun LobbyScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (compact) "چندنفره" else "نبرد چندنفره آفلاین (Co-op / PvP)",
+                            text = "نبرد چندنفره آفلاین (Co-op / PvP)",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             color = TextPrimary,
                             maxLines = 1,
@@ -591,71 +628,422 @@ fun LobbyScreen(
                 }
             }
         }
-        if (compact) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                startButton(Modifier.weight(1.5f))
-                multiplayerButton(Modifier.weight(1f))
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                startButton(Modifier.fillMaxWidth())
-                multiplayerButton(Modifier.fillMaxWidth())
-            }
-        }
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isLandscape = maxWidth >= 560.dp && maxWidth > maxHeight
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 14.dp,
-                end = 14.dp,
-                top = if (isLandscape) 6.dp else 8.dp,
-                bottom = if (isLandscape) 12.dp else 18.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 10.dp)
-        ) {
-            item { topHeader() }
+        if (isLandscape) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 14.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                topHeader(true)
 
-            if (isLandscape) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.Top
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    // Start column: Visual Hero + Loadout / Even Footing row
+                    Column(
+                        modifier = Modifier
+                            .weight(0.95f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.weight(1.08f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .border(1.2.dp, NeonCyan.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
                         ) {
-                            heroBanner(88.dp)
-                            modeHeader()
-                            modeCardsRow()
+                            Image(
+                                painter = painterResource(id = R.drawable.img_hero_arena),
+                                contentDescription = stringResource(R.string.app_name),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color.Transparent,
+                                                CyberVoid.copy(alpha = 0.42f),
+                                                CyberVoid.copy(alpha = 0.92f)
+                                            )
+                                        )
+                                    )
+                            )
+                            Image(
+                                painter = painterResource(id = R.drawable.char_hero_soldier),
+                                contentDescription = "شخصیت اصلی بازی",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .fillMaxHeight()
+                                    .padding(end = 6.dp, top = 4.dp)
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .padding(start = 10.dp, end = 84.dp, top = 6.dp, bottom = 8.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(TacticalRed)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "نسخه تاکتیکی واقعیت افزوده",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                        color = NeonCyan,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(R.string.app_name),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "رده: ${rank.titleFa} • موج ${careerStats.bestWave.fa()} • حذف ${careerStats.totalEliminations.fa()}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+
+                        loadoutRow()
+                    }
+
+                    // End column: Modes + Difficulty + Side-by-side Action Buttons
+                    Column(
+                        modifier = Modifier
+                            .weight(1.16f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            difficultySection()
-                            loadoutRow()
-                            actionButtons(true)
+                            Text(
+                                text = "حالت",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp
+                                ),
+                                color = TextSecondary,
+                                modifier = Modifier.width(34.dp),
+                                maxLines = 1
+                            )
+                            GameMode.entries.forEach { mode ->
+                                val isSelected = mode == selectedMode
+                                val bestScore = when (mode) {
+                                    GameMode.DRONE_WAVES -> careerStats.droneHighScore
+                                    GameMode.BOMB_DEFUSAL -> careerStats.bombHighScore
+                                    GameMode.PRACTICE_RANGE -> careerStats.practiceHighScore
+                                }
+                                val icon = when (mode) {
+                                    GameMode.DRONE_WAVES -> Icons.Default.CrisisAlert
+                                    GameMode.BOMB_DEFUSAL -> Icons.Default.Warning
+                                    GameMode.PRACTICE_RANGE -> Icons.Default.TrackChanges
+                                }
+                                GlassCard(
+                                    borderColor = if (isSelected) mode.accentColor else Color(0x332979FF),
+                                    containerColor = if (isSelected) mode.accentColor.copy(alpha = 0.20f) else Color(0xAA0C1D36),
+                                    cornerRadius = 12.dp,
+                                    onClick = { onSelectMode(mode) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("mode_card_${mode.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(mode.accentColor.copy(alpha = 0.20f))
+                                                .border(0.9.dp, mode.accentColor.copy(alpha = 0.65f), RoundedCornerShape(8.dp)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = mode.titleFa,
+                                                tint = mode.accentColor,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = mode.titleFa,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp
+                                                ),
+                                                color = TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "رکورد ${bestScore.fa()}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
+                                                color = if (isSelected) mode.accentColor else TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "سختی",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp
+                                ),
+                                color = TextSecondary,
+                                modifier = Modifier.width(34.dp),
+                                maxLines = 1
+                            )
+                            DifficultyLevel.entries.forEach { level ->
+                                val isSelected = playerState.difficulty == level
+                                val icon = when (level) {
+                                    DifficultyLevel.EASY -> Icons.Default.Shield
+                                    DifficultyLevel.NORMAL -> Icons.Default.Speed
+                                    DifficultyLevel.HARD -> Icons.Default.Whatshot
+                                }
+                                GlassCard(
+                                    borderColor = if (isSelected) level.accentColor else Color(0x332979FF),
+                                    containerColor = if (isSelected) level.accentColor.copy(alpha = 0.20f) else Color(0xAA0C1D36),
+                                    cornerRadius = 12.dp,
+                                    onClick = {
+                                        coroutineScope.launch { prefsRepo.setDifficulty(level) }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("difficulty_card_${level.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = level.titleFa,
+                                            tint = if (isSelected) level.accentColor else TextSecondary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = level.titleFa,
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.5.sp
+                                            ),
+                                            color = if (isSelected) TextPrimary else TextSecondary,
+                                            maxLines = 1
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(level.accentColor.copy(alpha = if (isSelected) 0.26f else 0.12f))
+                                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                                        ) {
+                                            Text(
+                                                text = level.rewardLabelFa,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = 8.5.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = level.accentColor,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.weight(1f))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            NeonGradientButton(
+                                text = "شروع نبرد",
+                                icon = Icons.Default.PlayArrow,
+                                colors = listOf(NeonCyan, ElectricBlue),
+                                onClick = {
+                                    if (!playerState.safetyAccepted) {
+                                        showSafetyDialog = true
+                                    } else {
+                                        onStartBattle()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1.25f)
+                                    .height(48.dp)
+                                    .testTag("start_battle_button")
+                            )
+                            if (onOpenMultiplayer != null) {
+                                GlassCard(
+                                    borderColor = NeonGreen.copy(alpha = 0.60f),
+                                    containerColor = NeonGreen.copy(alpha = 0.14f),
+                                    cornerRadius = 14.dp,
+                                    onClick = onOpenMultiplayer,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("open_multiplayer_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Groups,
+                                            contentDescription = "نبرد چندنفره آفلاین",
+                                            tint = NeonGreen,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "چندنفره آفلاین",
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp
+                                            ),
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-            } else {
+
+                // Always-visible showcase strip of all 4 Redline Soft apps
+                RedlineAppsLandscapeStrip(onShowAll = { showAppsDialog = true })
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item { topHeader(false) }
                 item { heroBanner(118.dp) }
                 item { modeHeader() }
                 item { modeCardsRow() }
                 item { loadoutRow() }
                 item { difficultySection() }
-                item { actionButtons(false) }
+                item { actionButtons() }
+                // Permanent showcase of all four Redline Soft apps on Cafe Bazaar
+                item { RedlineAppsSection() }
             }
+        }
+    }
 
-            // Permanent showcase of all four Redline Soft apps on Cafe Bazaar
-            item {
-                RedlineAppsSection()
+    if (showAppsDialog) {
+        Dialog(
+            onDismissRequest = { showAppsDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .fillMaxHeight(0.90f)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(CyberGlassStrong)
+                    .border(1.2.dp, NeonCyan.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Apps,
+                                contentDescription = null,
+                                tint = NeonCyan,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "اپلیکیشن‌های رسمی ردلاین سافت",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(onClick = { showAppsDialog = false }) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "بستن",
+                                tint = TextSecondary
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(top = 4.dp, bottom = 6.dp)
+                    ) {
+                        RedlineAppsSection()
+                    }
+                }
             }
         }
     }

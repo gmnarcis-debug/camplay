@@ -75,6 +75,11 @@ fun MultiplayerRootFlow(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(coordinator) {
+        onDispose {
+            coordinator.release()
+        }
+    }
     DisposableEffect(lifecycleOwner, coordinator, context) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -92,7 +97,6 @@ fun MultiplayerRootFlow(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            coordinator.release()
         }
     }
 

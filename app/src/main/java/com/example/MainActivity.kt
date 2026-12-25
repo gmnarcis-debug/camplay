@@ -1,13 +1,5 @@
 package com.example
 
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.os.Bundle
@@ -45,12 +37,6 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.platform.LocalView
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -126,28 +112,9 @@ private fun RedLineApp(viewModel: AppViewModel = viewModel()) {
     val lastDropResult by viewModel.lastDropResult.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
-    var rootScreen by rememberSaveable { mutableStateOf(AppRootScreen.SPLASH) }
-    var currentTab by rememberSaveable { mutableStateOf(MainTab.LOBBY) }
+    var rootScreen by remember { mutableStateOf(AppRootScreen.SPLASH) }
+    var currentTab by remember { mutableStateOf(MainTab.LOBBY) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
-
-    // Solo battle: keep the screen awake and hide system bars.
-    val view = LocalView.current
-    DisposableEffect(rootScreen) {
-        val window = (context as? Activity)?.window
-        val bars = window?.let { WindowCompat.getInsetsController(it, view) }
-        val inBattle = rootScreen == AppRootScreen.BATTLE
-        if (inBattle) {
-            view.keepScreenOn = true
-            bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            bars?.hide(WindowInsetsCompat.Type.systemBars())
-        }
-        onDispose {
-            if (inBattle) {
-                view.keepScreenOn = false
-                bars?.show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-    }
 
     LaunchedEffect(toastMessage) {
         toastMessage?.let { msg ->
@@ -214,19 +181,22 @@ private fun RedLineApp(viewModel: AppViewModel = viewModel()) {
 
         AppRootScreen.MAIN -> {
             CyberBackdrop(modifier = Modifier.fillMaxSize()) {
-                // Landscape game: a side rail leaves the full height to the content.
-                Row(modifier = Modifier.fillMaxSize()) {
-                    NavigationRail(
-                        containerColor = CyberNavyDeep.copy(alpha = 0.94f),
-                        windowInsets = WindowInsets.statusBars
-                            .union(WindowInsets.navigationBars)
-                            .union(WindowInsets.displayCutout)
-                            .only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)
-                    ) {
-                        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Scaffold(
+                    containerColor = Color.Transparent,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    bottomBar = {
+                        NavigationBar(
+                            containerColor = CyberNavyDeep.copy(alpha = 0.94f),
+                            tonalElevation = 8.dp,
+                            modifier = Modifier.windowInsetsPadding(
+                                WindowInsets.navigationBars.union(
+                                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                                )
+                            )
+                        ) {
                             MainTab.entries.forEach { tab ->
                                 val selected = tab == currentTab
-                                NavigationRailItem(
+                                NavigationBarItem(
                                     selected = selected,
                                     onClick = { currentTab = tab },
                                     icon = {
@@ -235,8 +205,13 @@ private fun RedLineApp(viewModel: AppViewModel = viewModel()) {
                                             contentDescription = stringResource(tab.labelRes)
                                         )
                                     },
-                                    label = { Text(stringResource(tab.labelRes), maxLines = 1) },
-                                    colors = NavigationRailItemDefaults.colors(
+                                    label = {
+                                        Text(
+                                            text = stringResource(tab.labelRes),
+                                            maxLines = 1
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = CyberNavyDeep,
                                         selectedTextColor = NeonCyan,
                                         indicatorColor = NeonCyan,
@@ -248,15 +223,16 @@ private fun RedLineApp(viewModel: AppViewModel = viewModel()) {
                             }
                         }
                     }
+                ) { innerPadding ->
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .windowInsetsPadding(WindowInsets.statusBars)
                             .windowInsetsPadding(
                                 WindowInsets.navigationBars
                                     .union(WindowInsets.displayCutout)
-                                    .only(WindowInsetsSides.End + WindowInsetsSides.Bottom)
+                                    .only(WindowInsetsSides.Horizontal)
                             )
                     ) {
                         when (currentTab) {

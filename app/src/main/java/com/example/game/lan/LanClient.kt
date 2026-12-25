@@ -130,7 +130,7 @@ class LanClient(
                     matchId = room.matchId
                     onConnectionChanged(LanConnectionState.CONNECTED)
                     onRoomUpdated(room)
-                    if (room.inMatch) onMatchStarted(room)
+                    if (room.inMatch && attempt == 0) onMatchStarted(room)
                     startUdpAndHeartbeat()
                     readLoop(reader)
                 }

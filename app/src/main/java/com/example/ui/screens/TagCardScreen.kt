@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -95,6 +96,7 @@ fun TagCardScreen(
 ) {
     var showRenameDialog by remember { mutableStateOf(false) }
     var draftName by remember(playerState.callsign) { mutableStateOf(playerState.callsign) }
+    var landscapeTab by remember { mutableStateOf(0) } // 0: stats & history, 1: badges
 
     val rank = remember(playerState.xp) { RankInfo.fromXp(playerState.xp) }
     val activeBadge = remember(playerState.activeBadgeId) { BadgeCatalog.find(playerState.activeBadgeId) }
@@ -314,52 +316,153 @@ fun TagCardScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                TopResourceBar(coins = playerState.coins, level = rank.level)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(modifier = Modifier.weight(0.95f)) {
+                        TopResourceBar(coins = playerState.coins, level = rank.level)
+                    }
+                    Row(
+                        modifier = Modifier.weight(1.05f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val tabs = listOf("آمار و تاریخچه", "نشان‌های افتخار (${playerState.unlockedBadges.size.fa()}/${BadgeCatalog.all.size.fa()})")
+                        tabs.forEachIndexed { idx, label ->
+                            val active = landscapeTab == idx
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (active) NeonCyan else Color(0x990D2240))
+                                    .border(1.dp, if (active) NeonCyan else Color(0x4400E5FF), RoundedCornerShape(10.dp))
+                                    .clickable { landscapeTab = idx }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (active) Color(0xFF061224) else TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(
+                    Box(
                         modifier = Modifier
-                            .weight(1.02f)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .weight(0.95f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.TopCenter
                     ) {
                         tagCardBlock()
-                        badgesBlock()
                     }
                     Column(
-                        modifier = Modifier.weight(0.98f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .weight(1.05f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        statsGridBlock()
-                        Text(
-                            text = "تاریخچه نبردها (تقویم شمسی)",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = TextPrimary
-                        )
-                        if (recentMatches.isEmpty()) {
-                            GlassCard(cornerRadius = 14.dp) {
-                                Text(
-                                    text = "هنوز نبردی ثبت نشده است.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary,
-                                    modifier = Modifier.padding(12.dp)
-                                )
+                        if (landscapeTab == 0) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                StatTile("حذف", careerStats.totalEliminations.fa(), NeonCyan, Modifier.weight(1f), compact = true)
+                                StatTile("هدشات", careerStats.totalHeadshots.fa(), TacticalRed, Modifier.weight(1f), compact = true)
+                                StatTile("دقت", formatPercent(careerStats.avgAccuracy), ElectricBlue, Modifier.weight(1f), compact = true)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                StatTile("بهترین موج", careerStats.bestWave.fa(), NeonPurple, Modifier.weight(1f), compact = true)
+                                StatTile("خنثی‌سازی", careerStats.bombsDefused.fa(), NeonGreen, Modifier.weight(1f), compact = true)
+                                StatTile("تمرین", careerStats.practiceHighScore.fa(), NeonAmber, Modifier.weight(1f), compact = true)
+                            }
+                            if (recentMatches.isEmpty()) {
+                                GlassCard(cornerRadius = 14.dp, modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = "هنوز نبردی ثبت نشده است.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    contentPadding = PaddingValues(bottom = 4.dp)
+                                ) {
+                                    items(recentMatches, key = { it.id }) { rec ->
+                                        matchHistoryItem(rec)
+                                    }
+                                }
                             }
                         } else {
+                            val badgeRows = remember { BadgeCatalog.all.chunked(2) }
                             LazyColumn(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(bottom = 12.dp)
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                contentPadding = PaddingValues(bottom = 4.dp)
                             ) {
-                                items(recentMatches, key = { it.id }) { rec ->
-                                    matchHistoryItem(rec)
+                                items(badgeRows) { pair ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        pair.forEach { badge ->
+                                            val unlocked = badge.id in playerState.unlockedBadges
+                                            val selected = badge.id == playerState.activeBadgeId
+                                            GlassCard(
+                                                borderColor = if (selected) badge.color else Color(0x30FFFFFF),
+                                                containerColor = if (selected) badge.color.copy(alpha = 0.16f) else Color(0xAA0C1D36),
+                                                cornerRadius = 12.dp,
+                                                onClick = if (unlocked) { { onSelectBadge(badge.id) } } else null,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (unlocked) Icons.Default.Badge else Icons.Default.Lock,
+                                                        contentDescription = badge.titleFa,
+                                                        tint = if (unlocked) badge.color else TextSecondary,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = badge.titleFa,
+                                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                            color = if (unlocked) TextPrimary else TextSecondary,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = if (selected) "فعال" else if (unlocked) "انتخاب" else "قفل",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (unlocked) badge.color else TextSecondary
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (pair.size == 1) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -447,29 +550,32 @@ private fun StatTile(
     label: String,
     value: String,
     color: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     GlassCard(
         borderColor = color.copy(alpha = 0.4f),
-        cornerRadius = 14.dp,
+        cornerRadius = if (compact) 12.dp else 14.dp,
         modifier = modifier
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 12.dp, horizontal = 8.dp),
+                .padding(vertical = if (compact) 6.dp else 12.dp, horizontal = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = color
+                style = (if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
+                    .copy(fontWeight = FontWeight.Bold),
+                color = color,
+                maxLines = 1
             )
-            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary
+                color = TextSecondary,
+                maxLines = 1
             )
         }
     }
